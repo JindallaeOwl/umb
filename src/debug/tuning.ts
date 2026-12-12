@@ -86,6 +86,10 @@ export const tuning = {
     sound: true,
     volume: 0.8,
     room: 0.22, // 방 울림 섞는 양
+    chargeAir: 0.35, // 차지 '쉬이익' 바람 소리 크기
+    chargeClick: 0.35, // 차지 '끼릭끼릭' 태엽 소리 크기
+    wallSlamFrom: 0.15, // 벽꿍 세기가 이 값을 넘으면 묵직한 '쾅'이 섞이기 시작
+    wallBoomFrom: 0.4, // 이 값을 넘으면 폭발 '콰앙'이 섞이기 시작
     soundSpread: 1, // 1 = 맞은 위치에서 소리가 남(좌우 위치), 0 = 화면 정중앙
   },
 };

@@ -5,13 +5,20 @@ import { tuning } from '../debug/tuning';
 // 효과음: src/assets/sfx/<이벤트>/ 폴더에 넣은 파일을 자동으로 찾아 쓴다.
 // 이벤트마다 여러 개를 넣으면 무작위로 골라 음높이를 살짝 바꿔 틀어서 반복감이 없다.
 // 파일이 없는 이벤트는 Web Audio 합성음으로 대신한다.
-//   slap: 손바닥 '착'(젖은 수건 타격을 짧게 가공) / punch: 묵직한 몸통 타격(아주 세게 칠 때만 얇게 겹침)
-//   thud: 몸이 벽·바닥에 부딪힘 / crash: 나무 부서짐 / whoosh: 가볍게 휘두름 / swing: 묵직하게 휘두름
+//   slap: 손바닥 '착'(젖은 수건 타격을 짧게 가공) / punch: 몸이 벽에 꽂히는 묵직한 타격(벽꿍에 겹침)
+//   thud: 몸이 벽·바닥에 부딪힘 / slam: 세게 부딪힐 때 겹치는 '쾅' / boom: 아주 셀 때 겹치는 폭발 '콰앙'
+//   crash: 나무 부서짐 / whoosh: 가볍게 휘두름 / swing: 묵직하게 휘두름
 //   grab: 옷 움켜쥠 / ding: 퍼펙트 타이밍 / fly: 날아갈 때 (없으면 swing을 음높이 올려 쓴다)
+//   차지 소리는 녹음 없이 합성한다(chargeStart 참고)
 // 출처는 src/assets/sfx/CREDITS.txt
 const FILES = import.meta.glob('../assets/sfx/*/*.{ogg,mp3,wav}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
-export type SfxEvent = 'slap' | 'punch' | 'thud' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly';
+export type SfxEvent =
+  | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly';
 
+const smooth = (a: number, b: number, x: number) => {
+  const k = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+};
 const _pos = new THREE.Vector3();
 const _up = new THREE.Vector3();
 
@@ -23,7 +30,17 @@ export class Sfx {
   private master!: GainNode;
   private reverbSend!: GainNode;
   private noise!: AudioBuffer;
-  private hum: { osc: OscillatorNode; gain: GainNode } | null = null;
+  // 차지 중 합성 소리: 버스(놓으면 한꺼번에 줄인다), 바람 잡음과 필터·떨림, 다음 딸깍 시각
+  private charge: {
+    bus: GainNode;
+    air: AudioBufferSourceNode;
+    band: BiquadFilterNode;
+    airGain: GainNode;
+    lfo: OscillatorNode;
+    depth: GainNode;
+    next: number; // 다음 딸깍 시각
+    c: number;
+  } | null = null;
 
   // 사용자 입력(클릭) 후에만 오디오를 켤 수 있다
   resume() {
@@ -118,8 +135,8 @@ export class Sfx {
     const pan = new PannerNode(ctx, {
       panningModel: 'equalpower', // HRTF는 고음('착')을 깎아 먹먹해진다. 좌우 음량 차이로만 위치를 낸다
       distanceModel: 'inverse',
-      refDistance: 1.5,
-      rolloffFactor: 1,
+      refDistance: 4, // 방 안 거리(몇 m)로는 거의 작아지지 않게. 멀다고 임팩트가 죽으면 안 된다
+      rolloffFactor: 0.6,
       positionX: _pos.x,
       positionY: _pos.y,
       positionZ: _pos.z,
@@ -142,7 +159,7 @@ export class Sfx {
   private sample(ev: SfxEvent, gain: number, rate = 1, opts: { at?: number; reverb?: number; rateTo?: number; dest?: AudioNode } = {}) {
     const ctx = this.ctx;
     const list = this.banks.get(ev);
-    if (!ctx || !list || list.length === 0) return false;
+    if (!ctx || !list || list.length === 0) return null;
     const src = ctx.createBufferSource();
     src.buffer = list[Math.floor(Math.random() * list.length)];
     const r = rate * rand(0.93, 1.07);
@@ -161,7 +178,7 @@ export class Sfx {
       send.connect(this.reverbSend);
     }
     src.start(at);
-    return true;
+    return src;
   }
 
   private ready() {
@@ -243,8 +260,18 @@ export class Sfx {
     if (!ctx) return;
     const t = ctx.currentTime;
     const out = this.spot(p);
-    if (this.sample('thud', 0.5 + s * 0.6, 1.1 - s * 0.3, { reverb: s > 0.6 ? 0.3 : 0, dest: out })) {
-      if (s > 0.7) this.thump(ctx, t, 90, 32, 0.25 + s * 0.3, 0.2, out);
+    if (this.has('thud')) {
+      // 세기에 따라 층이 서서히 겹친다: '퍽'(몸) → + '쾅'(묵직한 충돌) → + '콰앙'(폭발·긴 저음·울림)
+      const fx = tuning.fx;
+      const slam = smooth(fx.wallSlamFrom, fx.wallSlamFrom + 0.25, s);
+      const boom = smooth(fx.wallBoomFrom, fx.wallBoomFrom + 0.25, s);
+      this.sample('thud', 0.6 + s * 0.4, 1.1 - s * 0.3, { dest: out });
+      this.sample('punch', 0.35 + s * 0.55, 1.0 - s * 0.2, { dest: out }); // 몸이 꽂히는 묵직한 타격
+      if (slam > 0) this.sample('slam', slam * 0.85, 1.05 - s * 0.2, { reverb: slam * 0.25, dest: out });
+      if (boom > 0) {
+        this.sample('boom', boom * 0.95, 1.05 - s * 0.15, { reverb: boom * 0.5, dest: out });
+        this.thump(ctx, t, 75, 26, 0.5 + boom * 0.5, 0.35 + boom * 0.35, out);
+      } else this.thump(ctx, t, 95, 34, 0.3 + s * 0.5, 0.12 + s * 0.2, out);
       return;
     }
     this.thump(ctx, t, 110 * rand(0.9, 1.1), 35, 0.4 + s * 0.6, 0.25 + s * 0.2, out);
@@ -304,33 +331,94 @@ export class Sfx {
     if (s > 0.6) this.sample('swing', 0.2 + s * 0.2, 0.42, { rateTo: 1.05, at: t + 0.09 });
   }
 
+  // 차지: 고무팔을 태엽처럼 감는 소리. 녹음 없이 합성하되, 전자음 티가 나지 않게 잡음만 재료로 쓰고
+  // 간격·음색을 매번 조금씩 흔든다.
+  //   '끼릭끼릭': 짧은 잡음 딸깍을 반복, 모을수록 빨라진다
+  //   '쉬이이익': 바람 잡음의 필터가 점점 높게 열리며 커진다. 미세하게 떨리고, 다 차면 부르르 떤다
   chargeStart() {
     const ctx = this.ready();
-    if (!ctx || this.hum) return;
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.value = 120;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    osc.connect(gain);
-    gain.connect(this.master);
-    osc.start();
-    this.hum = { osc, gain };
+    if (!ctx || this.charge) return;
+    const t = ctx.currentTime;
+    const bus = ctx.createGain();
+    bus.connect(this.master);
+
+    const air = ctx.createBufferSource();
+    air.buffer = this.noise;
+    air.loop = true;
+    const band = this.filter(ctx, 'bandpass', 350, 1.8);
+    const flutter = ctx.createGain();
+    const airGain = ctx.createGain();
+    airGain.gain.value = 0;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = rand(8, 11);
+    const depth = ctx.createGain();
+    depth.gain.value = 0.15;
+    lfo.connect(depth);
+    depth.connect(flutter.gain);
+    this.chain(air, band, flutter, airGain, bus);
+    air.start(t, Math.random() * 0.5);
+    lfo.start(t);
+
+    this.charge = { bus, air, band, airGain, lfo, depth, next: t + 0.02, c: 0 };
   }
 
   chargeUpdate(c: number) {
-    if (!this.hum || !this.ctx) return;
-    const t = this.ctx.currentTime;
-    this.hum.osc.frequency.setTargetAtTime(120 + c * 260, t, 0.03);
-    this.hum.gain.gain.setTargetAtTime(0.04 + c * 0.06, t, 0.03);
+    const ch = this.charge;
+    const ctx = this.ctx;
+    if (!ch || !ctx) return;
+    const t = ctx.currentTime;
+    const fx = tuning.fx;
+    ch.c = c;
+    const full = c >= 1;
+    // 바람: 필터가 위로 열리며 커진다. 중심 주파수를 살짝씩 헤매게 해서 살아 있는 소리로
+    ch.band.frequency.setTargetAtTime((350 + Math.pow(c, 1.5) * 2300) * rand(0.94, 1.06), t, 0.05);
+    ch.airGain.gain.setTargetAtTime(fx.chargeAir * (0.08 + c * c * 0.9), t, 0.06);
+    ch.lfo.frequency.setTargetAtTime(full ? rand(17, 22) : 8 + c * 5, t, 0.1);
+    ch.depth.gain.setTargetAtTime(full ? 0.55 : 0.12 + c * 0.15, t, 0.1);
+    // 태엽 딸깍: 앞으로 0.03초 안에 올 것들을 미리 예약한다
+    while (ch.next < t + 0.03) {
+      const at = Math.max(ch.next, t);
+      this.ratchet(at, c, fx.chargeClick * (0.55 + c * 0.45), ch.bus);
+      const gap = full ? 0.032 : 0.13 - Math.pow(c, 0.8) * 0.09;
+      ch.next = at + gap * rand(0.8, 1.2);
+    }
+  }
+
+  // 딸깍 하나: 높은 공명 잡음(톱니) + 낮은 공명 잡음(몸통). 진짜 톱니처럼 4~7ms 뒤 작은 두 번째 딸깍이 붙는다
+  private ratchet(at: number, c: number, gain: number, dest: AudioNode, pitch = 1) {
+    const ctx = this.ctx!;
+    const f = rand(1700, 2700) * (1 + c * 0.35) * pitch;
+    const hit = (when: number, g: number) => {
+      this.chain(this.noiseSrc(ctx, when, 0.03), this.filter(ctx, 'bandpass', f * rand(0.95, 1.05), 7), this.env(ctx, g, 0.0005, 0.012, when), dest);
+      this.chain(this.noiseSrc(ctx, when, 0.03), this.filter(ctx, 'bandpass', 650 * pitch * rand(0.9, 1.1), 3), this.env(ctx, g * 0.6, 0.0005, 0.018, when), dest);
+    };
+    const g = gain * rand(0.75, 1.1);
+    hit(at, g);
+    hit(at + rand(0.004, 0.007), g * 0.35);
+  }
+
+  // 차지 단계가 오를 때 '철컥!' (n = 1: 2단, 2: 풀차지). 단계가 높을수록 세고 높게
+  chargeTier(n: number) {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const g = tuning.fx.chargeClick * (1.2 + n * 0.4);
+    this.ratchet(t, 0, g * 0.7, this.master, 0.6);
+    this.ratchet(t + 0.028, 0.5, g, this.master, 1 + n * 0.12);
+    this.thump(ctx, t + 0.028, 190, 90, 0.15 + n * 0.08, 0.06);
   }
 
   chargeStop() {
-    if (!this.hum || !this.ctx) return;
-    const { osc, gain } = this.hum;
-    gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.01);
-    osc.stop(this.ctx.currentTime + 0.08);
-    this.hum = null;
+    const ch = this.charge;
+    if (!ch || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    ch.bus.gain.cancelScheduledValues(t);
+    ch.bus.gain.setValueAtTime(ch.bus.gain.value, t);
+    ch.bus.gain.linearRampToValueAtTime(0, t + 0.05);
+    ch.air.stop(t + 0.08);
+    ch.lfo.stop(t + 0.08);
+    setTimeout(() => ch.bus.disconnect(), 200);
+    this.charge = null;
   }
 
   ding() {

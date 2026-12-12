@@ -45,6 +45,10 @@ export function createPanel(stats: Stats, onReset: () => void) {
   fx.add(f, 'sound');
   fx.add(f, 'volume', 0, 1, 0.05);
   fx.add(f, 'room', 0, 1, 0.05);
+  fx.add(f, 'chargeAir', 0, 1, 0.05);
+  fx.add(f, 'chargeClick', 0, 1, 0.05);
+  fx.add(f, 'wallSlamFrom', 0, 1, 0.05);
+  fx.add(f, 'wallBoomFrom', 0, 1, 0.05);
   fx.add(f, 'soundSpread', 0, 1, 0.05);
 
   const hd = gui.addFolder('hands');

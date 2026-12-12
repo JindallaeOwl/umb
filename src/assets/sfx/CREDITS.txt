@@ -3,3 +3,5 @@
 - punch, thud, crash, ding: Kenney "Impact Sounds" (kenney.nl), CC0 — 가공: 음높이·EQ·길이 조절
 - grab: Kenney "RPG Sounds" (opengameart.org/content/50-rpg-sound-effects), CC0 — 가공
 - whoosh, swing: "Swishes Sound Pack" (opengameart.org/content/swishes-sound-pack), Summoning Wars, CC0
+- boom: "Chunky Explosion" — Joth (opengameart.org/content/chunky-explosion), CC0 / "explosion" — rubberduck "100 CC0 SFX", CC0 — 가공: 길이·음높이
+- slam: rubberduck "100 CC0 SFX" (opengameart.org/content/100-cc0-sfx)의 slam, CC0 — 가공: 음높이 낮춤·길이

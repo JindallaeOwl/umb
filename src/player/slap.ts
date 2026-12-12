@@ -46,6 +46,7 @@ export class SlapSystem {
   private queued = false;
   private charging = false;
   private chargeT = 0;
+  private chargeTier = 0;
   private perfectPlayed = false;
   private pending: { strength: number; launch: boolean; t: number } | null = null;
   private ringEl = document.querySelector<SVGSVGElement>('#charge')!;
@@ -258,6 +259,7 @@ export class SlapSystem {
     this.charging = true;
     this.chargeT = 0;
     this.perfectPlayed = false;
+    this.chargeTier = 0;
     this.swingT = -1;
     this.d.hands.chargeStart();
     this.d.sfx.chargeStart();
@@ -279,6 +281,13 @@ export class SlapSystem {
     this.d.sfx.chargeUpdate(c);
     this.d.post.charge = c;
     this.d.cam.chargeNarrow = c;
+
+    // 단계가 오를 때마다 고무가 팽팽해지는 '팅'
+    const tier = this.chargeT >= s.fullTime ? 2 : this.chargeT >= s.level1Time ? 1 : 0;
+    if (tier > this.chargeTier) {
+      this.chargeTier = tier;
+      this.d.sfx.chargeTier(tier);
+    }
 
     if (this.inPerfect() && !this.perfectPlayed) {
       this.perfectPlayed = true;
