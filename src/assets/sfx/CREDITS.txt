@@ -1,0 +1,5 @@
+효과음 출처. 라이선스 원문은 같은 폴더의 LICENSE-*.txt
+- slap: "Wet towel hitting/falling/punching floor" — Iwan Gabovitch (qubodup), opengameart.org — MIT/zlib/BSD (LICENSE-wet-towel.txt) — 가공: 길이·EQ 조절
+- punch, thud, crash, ding: Kenney "Impact Sounds" (kenney.nl), CC0 — 가공: 음높이·EQ·길이 조절
+- grab: Kenney "RPG Sounds" (opengameart.org/content/50-rpg-sound-effects), CC0 — 가공
+- whoosh, swing: "Swishes Sound Pack" (opengameart.org/content/swishes-sound-pack), Summoning Wars, CC0

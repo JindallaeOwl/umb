@@ -200,6 +200,8 @@ export class Game {
     const camera = this.gfx.camera;
     this.player.eye(camera.position, f.alpha).add(this.cam.offset);
     camera.rotation.set(this.player.pitch + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z, 'YXZ');
+    camera.updateMatrixWorld();
+    this.sfx.listen(camera);
     const fov = this.gfx.baseFov + this.cam.fovOffset();
     if (Math.abs(fov - this.lastFov) > 0.01) {
       camera.fov = fov;

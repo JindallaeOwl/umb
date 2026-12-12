@@ -69,12 +69,12 @@ export class Impact {
     if (fx.particles) this.spawnParticles(info, s);
 
     // 10. 사운드
-    if (kind === 'slap') this.sfx.slap(s);
-    else if (kind === 'wall' || kind === 'floor') this.sfx.thud(s);
+    if (kind === 'slap') this.sfx.slap(s, point);
+    else if (kind === 'wall' || kind === 'floor') this.sfx.thud(s, point);
     else if (kind === 'chain') {
-      this.sfx.slap(s * 0.7);
-      this.sfx.thud(s);
-    } else if (kind === 'break') this.sfx.crash(s);
+      this.sfx.slap(s * 0.7, point);
+      this.sfx.thud(s, point);
+    } else if (kind === 'break') this.sfx.crash(s, point);
   }
 
   private spawnParticles(info: ImpactInfo, s: number) {

@@ -44,6 +44,8 @@ export function createPanel(stats: Stats, onReset: () => void) {
   fx.add(f, 'decals');
   fx.add(f, 'sound');
   fx.add(f, 'volume', 0, 1, 0.05);
+  fx.add(f, 'room', 0, 1, 0.05);
+  fx.add(f, 'soundSpread', 0, 1, 0.05);
 
   const hd = gui.addFolder('hands');
   const h = tuning.hands;

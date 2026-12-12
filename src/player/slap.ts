@@ -247,6 +247,7 @@ export class SlapSystem {
     dir.y = Math.max(dir.y, -0.05) + s.launchLift;
     dir.normalize();
     dm.launch(dir.multiplyScalar(lerp(s.launchSpeedMin, s.launchSpeedMax, s.throwStrength) * 0.75));
+    this.d.sfx.fly(0.4);
     this.held = null;
     this.d.hands.throwHeld();
     this.d.sfx.whoosh(0.7);
@@ -342,6 +343,7 @@ export class SlapSystem {
     dir.normalize();
     const speed = lerp(s.launchSpeedMin, s.launchSpeedMax, strength);
     dm.launch(dir.multiplyScalar(speed).addScaledVector(swingDir, speed * 0.08));
+    this.d.sfx.fly(strength);
     this.held = null;
     this.d.hands.letGo();
   }

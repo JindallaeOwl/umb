@@ -85,6 +85,8 @@ export const tuning = {
     speedLines: true,
     sound: true,
     volume: 0.8,
+    room: 0.22, // 방 울림 섞는 양
+    soundSpread: 1, // 1 = 맞은 위치에서 소리가 남(좌우 위치), 0 = 화면 정중앙
   },
 };
 
