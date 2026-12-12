@@ -3,12 +3,12 @@ import type { Input } from '../core/input';
 import type { Player } from './controller';
 import type { Hands } from './hands';
 import { HEAD_PART, type Dummy } from '../enemy/dummy';
-import type { Props } from '../world/props';
+import type { Props, Prop } from '../world/props';
 import type { Impact } from '../fx/impact';
 import type { Sfx } from '../fx/audio';
 import type { PostFX } from '../render/post';
 import type { CameraFX } from '../fx/shake';
-import { RAPIER, type Physics } from '../physics/world';
+import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { tuning } from '../debug/tuning';
 import { lerp } from '../core/pool';
 
@@ -22,6 +22,10 @@ const _left = new THREE.Vector3();
 const _to = new THREE.Vector3();
 const _aim = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 const DOWN_REACH = 0.7; // 쓰러진 몸에 더 닿는 거리
+const _o = new THREE.Vector3();
+const _dv = new THREE.Vector3();
+const _qId = { x: 0, y: 0, z: 0, w: 1 };
+const _walls: RAPIER.Collider[] = [];
 
 export interface SlapDeps {
   input: Input;
@@ -40,6 +44,7 @@ export interface SlapDeps {
 // 오른손 싸대기 / 왼손 잡기 / 차지 싸대기 상태 관리
 export class SlapSystem {
   held: Dummy | null = null;
+  heldProp: Prop | null = null; // 손에 든 상자·의자
   private swingT = -1;
   private swingHit = true;
   private swingBack = false;
@@ -67,16 +72,23 @@ export class SlapSystem {
     this.sinceSwing += dt;
 
     if (this.held && !this.held.isHeld) this.held = null;
+    // 들고 있던 사물이 (날아온 허수아비에 맞는 등으로) 부서지면 손에서 놓는다
+    if (this.heldProp && this.heldProp.broken) {
+      this.heldProp = null;
+      if (this.charging) this.cancelCharge();
+      if (!this.pending) this.d.hands.letGo();
+    }
     // 버둥대던 적이 결국 빠져나간다 (차지 싸대기가 날아가는 중이면 그게 먼저)
     if (this.held && this.held.escapeReady && !this.pending) this.escape();
     this.d.hands.struggle = this.held?.struggle ?? 0;
 
     // 왼손
-    if (input.consumePressed('grab') && !this.held) this.tryGrab();
+    if (input.consumePressed('grab') && !this.held && !this.heldProp) this.tryGrab();
     input.consumeReleased('grab');
-    if (this.held && !this.pending && !input.isHeld('grab')) {
+    if ((this.held || this.heldProp) && !this.pending && !input.isHeld('grab')) {
       if (this.charging) this.cancelCharge();
-      this.throwHeld();
+      if (this.held) this.throwHeld();
+      else this.throwProp();
     }
 
     // 오른손
@@ -88,7 +100,7 @@ export class SlapSystem {
     if (input.consumePressed('slap')) {
       if (this.pending) {
         // 차지 싸대기가 나가는 중에는 무시
-      } else if (this.held) this.startCharge();
+      } else if (this.held || this.heldProp) this.startCharge();
       else if (this.swingT >= 0 && this.swingT < s.swingTime * 0.6) this.queued = true;
       else this.startSwing();
     }
@@ -114,6 +126,7 @@ export class SlapSystem {
 
     this.d.player.speedScale = this.charging ? tuning.player.chargeMoveScale : 1;
     if (this.held) this.positionHeld();
+    if (this.heldProp) this.positionProp();
   }
 
   // ── 오른손 빠른 싸대기 ──────────────────────
@@ -182,23 +195,16 @@ export class SlapSystem {
       this.d.onHit(strength);
       return;
     }
-    // 사물
-    const ball = new RAPIER.Ball(0.5);
-    const at = _eye.clone().addScaledVector(_fwd, 1.15);
-    let done = false;
-    this.d.phys.world.intersectionsWithShape(at, { x: 0, y: 0, z: 0, w: 1 }, ball, (col) => {
-      const o = this.d.phys.ownerOf(col.handle);
-      if (!o) return true;
+    // 사물: 그냥 싸대기로도 부서진다(히트스톱 없이)
+    const prop = this.findProp(s.reach);
+    if (prop) {
       const imp = _fwd.clone().addScaledVector(swingDir, 0.6).normalize();
-      if (o.kind === 'prop') {
-        const prop = this.d.props.get(o.id);
-        prop.push(imp.multiplyScalar(30).setY(8));
-        this.d.impact.hit({ strength: 0.2, point: prop.position, dir: imp, kind: 'slap', gore: false, quick: true });
-        done = true;
-      }
-      return !done;
-    });
-    if (done) this.d.onHit(0.25);
+      const at = prop.center(new THREE.Vector3());
+      prop.shatter(imp.clone().multiplyScalar(9));
+      this.d.impact.hit({ strength: 0.3, point: at, dir: imp, kind: 'slap', quick: true });
+      this.d.impact.hit({ strength: 0.3, point: at, dir: imp, kind: 'break', quick: true });
+      this.d.onHit(0.25);
+    }
   }
 
   // 시선이 닿은 부위에 자국을 남기고, 맞은 자리를 돌려준다. mirror: 1 = 손바닥, -1 = 손등
@@ -223,6 +229,16 @@ export class SlapSystem {
     this.aim();
     const dm = this.findDummy(tuning.slap.grabReach, (x) => x.standing || x.state === 'ragdoll');
     if (!dm) {
+      // 허수아비가 없으면 상자·의자를 집어 든다
+      const prop = this.findProp(tuning.slap.grabReach);
+      if (prop) {
+        this.heldProp = prop;
+        prop.grab(this.d.player.yaw);
+        this.positionProp();
+        this.d.hands.grab();
+        this.d.sfx.grab();
+        return;
+      }
       this.d.hands.grabMiss();
       this.d.sfx.whoosh(0.15);
       return;
@@ -251,6 +267,102 @@ export class SlapSystem {
     }
   }
 
+  // 잡은 것은 손을 따라 강제로 옮겨지는 물체라 그냥 두면 벽을 뚫고 들어간다.
+  // 플레이어 몸 위치에서 손 앞 목표 자리까지 모양을 조금씩 옮기며 벽에 겹친 만큼 수평으로 밀어낸다(벽을 따라 미끄러진다).
+  // 밀려난 만큼 플레이어도 뒤로 민다(든 것이 먼저 벽에 닿아 더 못 간다. 당겨 오기만 하면 카메라가 든 것 안에 들어간다)
+  private clampToWalls(target: THREE.Vector3, shape: RAPIER.Shape, rot: { x: number; y: number; z: number; w: number }) {
+    const pp = this.d.player.position;
+    _o.set(pp.x, target.y, pp.z);
+    _dv.subVectors(target, _o);
+    const steps = Math.max(1, Math.ceil(_dv.length() / 0.15)); // 벽 두께(1m)보다 훨씬 잘게 — 건너뛰지 않게
+    _dv.divideScalar(steps);
+    for (let i = 0; i < steps; i++) {
+      _o.add(_dv);
+      this.pushOutOfWalls(_o, shape, rot);
+    }
+    _dv.subVectors(_o, target).setY(0);
+    target.copy(_o);
+    // 한 스텝에 최대 15cm씩 밀어 부드럽게
+    if (_dv.lengthSq() > 1e-8) this.d.player.pushBack.add(_dv.clampLength(0, 0.15));
+  }
+
+  private pushOutOfWalls(pos: THREE.Vector3, shape: RAPIER.Shape, rot: { x: number; y: number; z: number; w: number }) {
+    _walls.length = 0;
+    this.d.phys.world.intersectionsWithShape(pos, rot, shape, (col) => {
+      _walls.push(col);
+      return true;
+    }, undefined, GROUPS.wallsOnly);
+    for (const col of _walls) {
+      const c = col.contactShape(shape, pos, rot, 0);
+      // 바닥처럼 위아래를 향한 면은 벽이 아니다
+      if (!c || c.distance >= 0 || Math.abs(c.normal1.y) > 0.7) continue;
+      pos.x -= c.normal1.x * c.distance;
+      pos.z -= c.normal1.z * c.distance;
+    }
+  }
+
+  // 시야 원뿔 안에서 가장 잘 맞는 부서지지 않은 사물
+  private findProp(reach: number): Prop | null {
+    let best: Prop | null = null;
+    let bestScore = -Infinity;
+    for (const pr of this.d.props.list) {
+      if (pr.broken || pr.held) continue;
+      _to.copy(pr.center(_aim[0])).sub(_eye);
+      const dist = _to.length();
+      if (dist > reach + 0.5) continue;
+      const dot = _to.normalize().dot(_fwd);
+      if (dot < 0.72) continue;
+      const score = dot * 2 - dist * 0.3;
+      if (score > bestScore) {
+        bestScore = score;
+        best = pr;
+      }
+    }
+    return best;
+  }
+
+  // 든 사물: 가슴 높이, 크기에 맞춰 몸 앞
+  private positionProp() {
+    const pr = this.heldProp!;
+    const p = this.d.player;
+    p.eye(_eye);
+    const ff = p.flatForward(new THREE.Vector3());
+    const at = _eye.clone().addScaledVector(ff, 0.55 + pr.holdReach).addScaledVector(p.left(new THREE.Vector3()), 0.05);
+    at.y -= 0.45;
+    const r = pr.body.rotation();
+    this.clampToWalls(at, pr.shape, r);
+    pr.hold(at, p.yaw);
+  }
+
+  private throwProp() {
+    const pr = this.heldProp!;
+    const s = tuning.slap;
+    this.aim();
+    const dir = _fwd.clone();
+    dir.y = Math.max(dir.y, -0.05) + s.launchLift;
+    dir.normalize();
+    pr.release(dir.multiplyScalar(lerp(s.launchSpeedMin, s.launchSpeedMax, s.throwStrength) * 0.7));
+    this.heldProp = null;
+    this.d.hands.throwHeld();
+    this.d.sfx.whoosh(0.6);
+  }
+
+  // 든 사물을 차지 싸대기로 후려쳐 부순다. 세게 칠수록 조각이 멀리 튄다
+  private smashProp(strength: number, launch: boolean) {
+    const pr = this.heldProp!;
+    this.heldProp = null;
+    this.aim();
+    const swingDir = _left.clone();
+    const dir = swingDir.clone().multiplyScalar(0.6).addScaledVector(_fwd, 0.4).normalize();
+    const at = pr.center(new THREE.Vector3());
+    pr.shatter(_fwd.clone().addScaledVector(swingDir, 0.5).normalize().multiplyScalar(lerp(6, 26, strength)));
+    // 날리지 않는 1단은 히트스톱 없이
+    this.d.impact.hit({ strength, point: at, dir, kind: 'slap', quick: !launch });
+    this.d.impact.hit({ strength, point: at, dir, kind: 'break', quick: !launch });
+    this.d.onHit(strength);
+    this.d.hands.letGo();
+  }
+
   private positionHeld() {
     const dm = this.held!;
     const p = this.d.player;
@@ -260,6 +372,7 @@ export class SlapSystem {
     collar.y -= 0.05;
     const center = collar.clone();
     center.y = Math.max(collar.y - 0.65 * dm.k, 0.95 * dm.k);
+    this.clampToWalls(center, dm.holdShape, _qId);
     dm.hold(center, p.yaw);
   }
 
@@ -366,13 +479,18 @@ export class SlapSystem {
     const { strength, launch } = this.pending!;
     this.pending = null;
     const s = tuning.slap;
+    if (this.heldProp) {
+      this.smashProp(strength, launch);
+      return;
+    }
     const dm = this.held;
     if (!dm) return;
     this.aim();
     const swingDir = _left.clone();
     const at = this.strike(dm, strength, 1);
     dm.react(strength, swingDir);
-    this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.6).addScaledVector(_fwd, 0.4).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, dust: !at.head });
+    // 히트스톱은 날려 보낼 때(2단·풀차지)만. 잡은 채 살살 때리는 1단은 없이
+    this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.6).addScaledVector(_fwd, 0.4).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, dust: !at.head, quick: !launch });
     this.d.onHit(strength);
 
     if (!launch) {
@@ -395,6 +513,7 @@ export class SlapSystem {
   reset() {
     if (this.charging) this.endChargeUi();
     this.held = null;
+    this.heldProp = null;
     this.swingT = -1;
     this.queued = false;
     this.pending = null;

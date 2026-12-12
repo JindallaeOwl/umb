@@ -111,6 +111,7 @@ export function createPanel(stats: Stats, onReset: () => void) {
   co.add(c, 'wallSpeed', 0, 20, 0.5);
   co.add(c, 'chainTransfer', 0, 1.5, 0.05);
   co.add(c, 'chainKeep', 0, 1, 0.05);
+  co.add(c, 'propRespawn', 1, 30, 0.5);
 
   const wa = gui.addFolder('walls');
   const w = tuning.walls;

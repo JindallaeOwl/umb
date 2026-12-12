@@ -337,6 +337,12 @@ export class Dummy {
     return this.parts[TORSO].mesh.getWorldPosition(out);
   }
 
+  /** 잡혀 있을 때 벽 쓸기용 모양(캡슐과 같은 크기) */
+  get holdShape() {
+    return (this._holdShape ??= new RAPIER.Capsule(0.65 * this.k, 0.3 * this.k));
+  }
+  private _holdShape?: RAPIER.Capsule;
+
   get canGrab() {
     return this.standing && this.regrabCooldown <= 0;
   }

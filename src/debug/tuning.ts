@@ -70,6 +70,7 @@ export const tuning = {
     wallSpeed: 6,
     chainTransfer: 0.8,
     chainKeep: 0.45,
+    propRespawn: 6, // 부서진 상자·의자가 제자리에 '뿅' 다시 나타나기까지(초)
   },
   // 벽꿍 3단계: 약하면 균열, 중간이면 표면이 깨져 돌 조각이 튐, 세면 벽이 부서지고 뚫고 날아감 (세기 = 벽으로 파고드는 속도 / 32)
   walls: {

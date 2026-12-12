@@ -4,6 +4,7 @@ import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { Interp } from '../physics/interp';
 import { toonMesh, toonVertexMat, paint } from '../render/toon';
 import { rand } from '../core/pool';
+import { tuning } from '../debug/tuning';
 
 type PropKind = 'crate' | 'chair';
 
@@ -40,6 +41,12 @@ const CHAIR_PIECES: PieceDef[] = [
   { size: [0.07, 0.44, 0.07], pos: [0.2, 0.22, -0.2] },
   { size: [0.07, 0.44, 0.07], pos: [-0.2, 0.22, -0.2] },
 ];
+
+const _up = new THREE.Vector3(0, 1, 0);
+const _zero = new THREE.Vector3();
+const _chairCenter = new THREE.Vector3(0, 0.45, 0);
+const _pq = new THREE.Quaternion();
+const _pv = new THREE.Vector3();
 
 const PIECE_LIFE = 3;
 const PIECE_FADE = 0.35;
@@ -79,10 +86,23 @@ function getChairGeo() {
 export class Prop {
   readonly body: RAPIER.RigidBody;
   readonly mesh: THREE.Mesh;
+  private world: RAPIER.World;
   readonly interp: Interp;
   readonly pieces: Piece[] = [];
   broken = false;
+  held = false;
+  thrown = false; // 던져져 날아가는 중: 부딪히면 부서진다
+  readonly preVel = new THREE.Vector3(); // 물리 스텝 전 속도(부딪힌 순간 속도를 알려고)
+  private colliders: RAPIER.Collider[] = [];
+  private holdP = new THREE.Vector3();
+  private holdQ = new THREE.Quaternion();
+  private relQ = new THREE.Quaternion(); // 잡을 때 플레이어 방향 기준 사물 회전(들고 돌아도 같은 면이 보이게)
   private pieceAge = 0;
+  private popT = -1; // 제자리에 '뿅' 다시 나타날 때 크기 튀기는 시간(<0 이면 끝)
+  /** 모양(벽 쓸기·자리 확인용, 가운데 기준) */
+  readonly shape: RAPIER.Shape;
+  /** 제자리에 다시 나타날 때 — 연기·소리용 */
+  onPoof?: (pos: THREE.Vector3) => void;
 
   constructor(
     readonly id: number,
@@ -92,6 +112,8 @@ export class Prop {
     private home: { pos: THREE.Vector3; yaw: number },
   ) {
     const w = phys.world;
+    this.world = w;
+    this.shape = kind === 'crate' ? new RAPIER.Cuboid(0.4, 0.4, 0.4) : new RAPIER.Cuboid(0.26, 0.46, 0.26);
     const color = COLORS[kind];
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), home.yaw);
 
@@ -110,6 +132,7 @@ export class Prop {
         this.body,
       );
       phys.own(c, { kind: 'prop', id });
+      this.colliders.push(c);
     } else {
       this.mesh = toonMesh(getChairGeo(), color, { outline: 0.02 });
       const c1 = w.createCollider(
@@ -122,6 +145,7 @@ export class Prop {
       );
       phys.own(c1, { kind: 'prop', id });
       phys.own(c2, { kind: 'prop', id });
+      this.colliders.push(c1, c2);
     }
     scene.add(this.mesh);
     this.interp = new Interp(this.body, this.mesh);
@@ -152,9 +176,72 @@ export class Prop {
     return new THREE.Vector3(t.x, t.y, t.z);
   }
 
+  // 몸체 원점에서 가운데까지(의자는 원점이 바닥이라 앉는 자리 높이)
+  private get centerLocal() {
+    return this.kind === 'chair' ? _chairCenter : _zero;
+  }
+
+  /** 가운데 위치(조준·손에 들 때 기준) */
+  center(out: THREE.Vector3) {
+    const t = this.body.translation();
+    const r = this.body.rotation();
+    return out.copy(this.centerLocal).applyQuaternion(_pq.set(r.x, r.y, r.z, r.w)).add(_pv.set(t.x, t.y, t.z));
+  }
+
+  /** 들고 있을 때 손 앞까지 거리(크기에 맞춰) */
+  get holdReach() {
+    return this.kind === 'crate' ? 0.75 : 0.6;
+  }
+
+  // ── 손에 들기 ──────────────────────────────
+  grab(playerYaw: number) {
+    if (this.broken) return;
+    this.held = true;
+    this.thrown = false;
+    this.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+    for (const c of this.colliders) c.setCollisionGroups(GROUPS.propHeld);
+    const r = this.body.rotation();
+    this.holdQ.set(r.x, r.y, r.z, r.w);
+    this.relQ.setFromAxisAngle(_up, -playerYaw).multiply(this.holdQ);
+    this.center(this.holdP);
+  }
+
+  // 가운데가 target에 오도록 손을 빠르게 따라간다(바로 옮기면 뚝뚝 끊겨 보인다)
+  hold(target: THREE.Vector3, playerYaw: number) {
+    if (!this.held) return;
+    this.holdP.lerp(target, 1 - Math.exp(-25 / 60));
+    _pq.setFromAxisAngle(_up, playerYaw).multiply(this.relQ);
+    this.holdQ.slerp(_pq, 1 - Math.exp(-18 / 60));
+    _pv.copy(this.centerLocal).applyQuaternion(this.holdQ);
+    this.body.setNextKinematicTranslation(_pv.subVectors(this.holdP, _pv));
+    this.body.setNextKinematicRotation(this.holdQ);
+  }
+
+  // 손에서 놓기(던지기). 날아가다 부딪히면 부서진다
+  release(vel?: THREE.Vector3) {
+    if (!this.held) return;
+    this.held = false;
+    this.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    for (const c of this.colliders) c.setCollisionGroups(GROUPS.prop);
+    if (vel) {
+      this.body.setLinvel(vel, true);
+      this.body.setAngvel({ x: rand(-6, 6), y: rand(-6, 6), z: rand(-6, 6) }, true);
+      this.thrown = true;
+      this.preVel.copy(vel);
+      for (const c of this.colliders) c.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+    }
+  }
+
+  private stopThrown() {
+    this.thrown = false;
+    for (const c of this.colliders) c.setActiveEvents(RAPIER.ActiveEvents.NONE);
+  }
+
   // 부서짐: 통짜 몸체를 끄고 미리 나눈 조각으로 바꿔치기
   shatter(vel: THREE.Vector3) {
     if (this.broken) return;
+    if (this.held) this.release();
+    if (this.thrown) this.stopThrown();
     this.broken = true;
     this.pieceAge = 0;
     const t = this.body.translation();
@@ -192,6 +279,8 @@ export class Prop {
   }
 
   reset() {
+    if (this.held) this.release();
+    if (this.thrown) this.stopThrown();
     this.broken = false;
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.home.yaw);
     this.body.setEnabled(true);
@@ -201,18 +290,50 @@ export class Prop {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.interp.snap();
     this.mesh.visible = true;
+    this.popT = -1;
+    this.mesh.scale.setScalar(1);
     for (const p of this.pieces) {
       p.body.setEnabled(false);
       p.mesh.visible = false;
     }
   }
 
+  // 제자리(가운데)에 사람·허수아비·다른 사물이 있으면 기다린다
+  private homeOccupied() {
+    _pq.setFromAxisAngle(_up, this.home.yaw);
+    _pv.copy(this.centerLocal).applyQuaternion(_pq).add(this.home.pos);
+    let hit = false;
+    this.world.intersectionsWithShape(_pv, _pq, this.shape, () => {
+      hit = true;
+      return false;
+    }, undefined, GROUPS.occupy);
+    return hit;
+  }
+
   step(dt: number) {
-    if (!this.broken) {
-      this.interp.record();
+    if (this.broken && this.pieceAge > PIECE_LIFE + PIECE_FADE) {
+      // 조각이 다 사라진 뒤 잠시 있다가 제자리에 '뿅'
+      this.pieceAge += dt;
+      if (this.pieceAge < tuning.collide.propRespawn) return;
+      if (this.homeOccupied()) {
+        this.pieceAge -= 0.5;
+        return;
+      }
+      this.reset();
+      this.popT = 0;
+      this.mesh.scale.setScalar(0.001);
+      this.onPoof?.(this.center(new THREE.Vector3()));
       return;
     }
-    if (this.pieceAge > PIECE_LIFE + PIECE_FADE) return;
+    if (!this.broken) {
+      this.interp.record();
+      if (this.thrown) {
+        const v = this.body.linvel();
+        this.preVel.set(v.x, v.y, v.z);
+        if (this.preVel.lengthSq() < 4) this.stopThrown(); // 느려지면(바닥에 굴러 멈추면) 그대로 둔다
+      }
+      return;
+    }
     this.pieceAge += dt;
     for (const p of this.pieces) {
       if (this.pieceAge > PIECE_LIFE + PIECE_FADE) {
@@ -224,9 +345,20 @@ export class Prop {
     }
   }
 
-  render(alpha: number) {
+  render(alpha: number, dt: number) {
     if (!this.broken) {
       this.interp.apply(alpha);
+      // '뿅': 0에서 살짝 넘치게 커졌다가 제 크기로
+      if (this.popT >= 0) {
+        this.popT += dt;
+        const t = Math.min(1, this.popT / 0.3);
+        const sc = t < 0.6 ? (t / 0.6) * 1.2 : 1.2 - ((t - 0.6) / 0.4) * 0.2;
+        this.mesh.scale.setScalar(Math.max(0.001, sc));
+        if (t >= 1) {
+          this.popT = -1;
+          this.mesh.scale.setScalar(1);
+        }
+      }
       return;
     }
     const fade = this.pieceAge > PIECE_LIFE ? 1 - (this.pieceAge - PIECE_LIFE) / PIECE_FADE : 1;
@@ -275,8 +407,8 @@ export class Props {
     for (const p of this.list) p.step(dt);
   }
 
-  render(alpha: number) {
-    for (const p of this.list) p.render(alpha);
+  render(alpha: number, dt: number) {
+    for (const p of this.list) p.render(alpha, dt);
   }
 
   reset() {

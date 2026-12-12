@@ -18,6 +18,8 @@ export class Player {
   readonly vel = new THREE.Vector3();
   grounded = false;
   speedScale = 1;
+  /** 잡은 것이 벽에 막혔을 때 다음 스텝에 몸을 뒤로 미는 양(m). 들고 벽으로 걸어가면 든 것이 먼저 닿아 더 못 간다 */
+  readonly pushBack = new THREE.Vector3();
   private dashLeft = 0;
   private dashCd = 0;
   private dashDir = new THREE.Vector3();
@@ -104,7 +106,8 @@ export class Player {
     if (this.grounded && input.consumePressed('jump')) this.vel.y = p.jumpSpeed;
     this.vel.y -= p.gravity * dt;
 
-    const desired = { x: this.vel.x * dt, y: this.vel.y * dt, z: this.vel.z * dt };
+    const desired = { x: this.vel.x * dt + this.pushBack.x, y: this.vel.y * dt, z: this.vel.z * dt + this.pushBack.z };
+    this.pushBack.set(0, 0, 0);
     this.cc.computeColliderMovement(this.collider, desired, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, GROUPS.player);
     const m = this.cc.computedMovement();
     this.grounded = this.cc.computedGrounded();

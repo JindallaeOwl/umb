@@ -6,7 +6,7 @@ import { Graphics } from './render/renderer';
 import { Physics, type Owner } from './physics/world';
 import { buildArena, ARENA_HALF } from './world/arena';
 import { Walls, WALL_COLOR, BAND_COLOR, WALL_T } from './world/walls';
-import { Props } from './world/props';
+import { Props, type Prop } from './world/props';
 import { Field } from './world/field';
 import { Dummy, DUMMY_TYPES } from './enemy/dummy';
 import { Player } from './player/controller';
@@ -105,6 +105,13 @@ export class Game {
         if (appear) this.particles.burst('star', pos, _n.set(0, 1, 0), 6, [2, 4], 1, [0.3, 0.5], [1, 1.4]);
       };
     }
+    for (const pr of this.props.list) {
+      pr.onPoof = (pos) => {
+        this.sfx.pop(pos, 1.25, 0.6);
+        this.particles.burst('smoke', pos, _n.set(0, 1, 0), 8, [1.2, 3], 1, [0.3, 0.5], [0.6, 1.1]);
+        this.particles.burst('star', pos, _n.set(0, 1, 0), 4, [2, 4], 1, [0.3, 0.5], [0.8, 1.2]);
+      };
+    }
     this.slap = new SlapSystem({
       input: this.input,
       player: this.player,
@@ -172,6 +179,31 @@ export class Game {
     if (!o1 || !o2) return;
     if (o1.kind === 'dummy' && this.dummies[o1.id].flying) this.onFlightHit(this.dummies[o1.id], o2, h2);
     else if (o2.kind === 'dummy' && this.dummies[o2.id].flying) this.onFlightHit(this.dummies[o2.id], o1, h1);
+    else if (o1.kind === 'prop' && this.props.get(o1.id).thrown) this.onThrownPropHit(this.props.get(o1.id), o2);
+    else if (o2.kind === 'prop' && this.props.get(o2.id).thrown) this.onThrownPropHit(this.props.get(o2.id), o1);
+  }
+
+  // 던진 상자·의자가 무언가에 부딪힘: 부서지고, 서 있는 허수아비는 날려 보낸다
+  private onThrownPropHit(prop: Prop, other: Owner) {
+    if (other.kind === 'player' || other.kind === 'debris') return;
+    const v = prop.preVel.clone();
+    const speed = v.length();
+    if (speed < tuning.collide.breakSpeed) return;
+    const dir = v.clone().normalize();
+    const s = clamp(speed / 30, 0, 1);
+    const at = prop.center(new THREE.Vector3());
+    if (other.kind === 'dummy') {
+      const o = this.dummies[other.id];
+      if (o.standing) {
+        o.react(s, dir);
+        o.launch(v.clone().multiplyScalar(0.7 / o.type.launchMul));
+        this.impact.hit({ strength: s, point: at, dir, kind: 'chain' });
+      }
+    } else if (other.kind === 'ragdoll') {
+      this.dummies[other.id].hitPart(other.part, v.clone().multiplyScalar(3), this.now);
+    }
+    prop.shatter(v.multiplyScalar(0.6));
+    this.impact.hit({ strength: s, point: at, dir, kind: 'break' });
   }
 
   // 날아가는 허수아비가 무언가에 부딪힘
@@ -318,7 +350,7 @@ export class Game {
       this.player.yaw,
     );
     for (const d of this.dummies) d.render(f.alpha, f.simDt);
-    this.props.render(f.alpha);
+    this.props.render(f.alpha, f.simDt);
     this.walls.render(f.alpha, f.simDt);
     this.smokeFx.update(f.simDt);
     this.particles.update(f.simDt);
