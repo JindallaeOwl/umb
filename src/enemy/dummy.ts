@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bodyGeometry, bodyDist, partDist, skinnedOutlineMat, Face, HEAD_R, HEAD_C, REST_ARM, REST_LEG, SHOULDER, HIP, ARM_LEN, LEG_LEN, type Expr } from './dummyModel';
-import { toonMesh, toonMat } from '../render/toon';
+import { toonMat, toonInstanced } from '../render/toon';
+import { puffyStar } from '../render/shapes';
 import { BodyMarks } from './bodyMarks';
 import { tuning } from '../debug/tuning';
 import { clamp, damp, rand } from '../core/pool';
@@ -86,6 +86,7 @@ const _fm = new THREE.Matrix4();
 const _fp = new THREE.Vector3();
 const _fq = new THREE.Quaternion();
 const _sc = new THREE.Vector3();
+const _e = new THREE.Euler();
 const IDLE_ARM = 0.12; // 평소 팔 벌림(라디안)
 
 const smooth = (x: number) => x * x * (3 - 2 * x);
@@ -161,7 +162,12 @@ export class Dummy {
   private marks = new BodyMarks();
   private lastRoll = 0;
   private face: Face;
-  private stars: THREE.Group;
+  private stars: THREE.InstancedMesh;
+  private starT = 0; // 별이 나타난 뒤 시간(뿅 커지기)
+  private starFling = -1; // 고개 털어 별이 튕겨 나가는 중인 시간 (<0 이면 아님)
+  private starP = new Float32Array(9); // 별 3개 위치(머리 기준)
+  private starV = new Float32Array(9);
+  private shakeT = -1; // 정신 차리며 고개 터는 시간 (<0 이면 아님)
   private holdTarget = new THREE.Vector3();
   // 일어나기: 누운 틀·선 틀과 틀 기준 부위 자세
   private gu = {
@@ -294,18 +300,84 @@ export class Dummy {
     this.syncCapsule(true);
   }
 
-  // 머리 위 별 3개를 한 메시로(드로우콜 절약)
+  // 머리 위 별 3개를 인스턴스 한 메시로(드로우콜 절약). 위치·회전은 매 프레임 animStars에서
   private buildStars() {
-    const g = new THREE.Group();
+    const m = toonInstanced(puffyStar(0.07 * this.k), toonMat(0xffe14d), 3, { outline: 0.012, cast: false, receive: false });
+    m.visible = false;
+    return m;
+  }
+
+  private showStars() {
+    if (this.stars.visible && this.starFling < 0) return;
+    this.stars.visible = true;
+    this.starT = 0;
+    this.starFling = -1;
+  }
+
+  private hideStars() {
+    this.stars.visible = false;
+    this.starFling = -1;
+  }
+
+  /** 정신 차림: 고개를 좌우로 털고, 별이 있으면 사방으로 튕겨 날아가 사라진다 */
+  private shakeOff() {
+    this.shakeT = 0;
+    if (!this.stars.visible || this.starFling >= 0) return;
+    this.starFling = 0;
     const k = this.k;
-    const geos: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2;
-      geos.push(new THREE.OctahedronGeometry(0.05 * k, 0).translate(Math.cos(a) * 0.27 * k, (HEAD_R + 0.08) * k, Math.sin(a) * 0.27 * k));
+      const j = i * 3;
+      const x = this.starP[j], z = this.starP[j + 2];
+      const l = Math.hypot(x, z) || 1;
+      const sp = rand(2.2, 3.2) * k;
+      this.starV[j] = (x / l) * sp;
+      this.starV[j + 1] = rand(1.6, 2.6) * k;
+      this.starV[j + 2] = (z / l) * sp;
     }
-    g.add(toonMesh(mergeGeometries(geos), 0xffe14d, { outline: 0.012, cast: false }));
-    g.visible = false;
-    return g;
+  }
+
+  private animStars(dt: number) {
+    const k = this.k, t = this.time;
+    let fade = 1;
+    if (this.starFling >= 0) {
+      this.starFling += dt;
+      const f = this.starFling / 0.38;
+      if (f >= 1) return this.hideStars();
+      fade = 1 - f * f;
+      for (let j = 0; j < 9; j += 3) {
+        this.starV[j + 1] -= 9 * k * dt;
+        this.starP[j] += this.starV[j] * dt;
+        this.starP[j + 1] += this.starV[j + 1] * dt;
+        this.starP[j + 2] += this.starV[j + 2] * dt;
+      }
+    } else {
+      this.starT += dt;
+      // 기울어진 궤도를 돈다. 기울기는 천천히 흔들리고, 별마다 따로 출렁인다
+      const th = t * 4.2;
+      const tx = 0.32 + Math.sin(t * 1.3) * 0.12, tz = Math.sin(t * 0.9) * 0.18;
+      const R = 0.27 * k, base = (HEAD_R + 0.1) * k;
+      for (let i = 0; i < 3; i++) {
+        const a = th + (i * Math.PI * 2) / 3;
+        const x = Math.cos(a) * R, z = Math.sin(a) * R;
+        this.starP[i * 3] = x;
+        this.starP[i * 3 + 1] = base + z * tx + x * tz + Math.sin(t * 8 + i * 2.1) * 0.018 * k;
+        this.starP[i * 3 + 2] = z;
+      }
+    }
+    // 뿅: 0에서 살짝 넘치게 커졌다가 제 크기로
+    const u = Math.min(1, this.starT / 0.25);
+    const pop = 1 + 2.70158 * Math.pow(u - 1, 3) + 1.70158 * Math.pow(u - 1, 2);
+    for (let i = 0; i < 3; i++) {
+      const j = i * 3;
+      _v.set(this.starP[j], this.starP[j + 1], this.starP[j + 2]);
+      const spin = this.starFling >= 0 ? this.starFling * 25 : 0;
+      _e.set(Math.sin(t * 5 + i) * 0.4, t * 3 + i * 1.7 + spin, Math.sin(t * 3.3 + i * 2) * 0.3);
+      _q.setFromEuler(_e);
+      const sc = Math.max(0.001, pop * fade * (1 + 0.15 * Math.sin(t * 4.2 + (i * Math.PI * 2) / 3)) * (i === 1 ? 0.85 : 1));
+      _m.compose(_v, _q, _sc.setScalar(sc));
+      this.stars.setMatrixAt(i, _m);
+    }
+    this.stars.instanceMatrix.needsUpdate = true;
   }
 
   get center() {
@@ -482,7 +554,7 @@ export class Dummy {
     if (this.stun >= this.type.stunMax) {
       this.stun = this.type.stunMax;
       this.setState('stunned');
-      this.stars.visible = true;
+      this.showStars();
     }
   }
 
@@ -499,7 +571,8 @@ export class Dummy {
     this.gripLeft = this.gripMax;
     this.escapeReady = false;
     this.setState('grabbed');
-    this.stars.visible = this.dazedGrab;
+    if (this.dazedGrab) this.showStars();
+    else this.hideStars();
     this.capsule.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
     this.collider.setCollisionGroups(GROUPS.dummyHeld);
   }
@@ -508,7 +581,7 @@ export class Dummy {
   grabLimp() {
     if (this.state !== 'ragdoll') return;
     this.setState('carried');
-    this.stars.visible = true; // 기절
+    this.showStars(); // 기절
     const torso = this.parts[TORSO].body;
     torso.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
     const t = torso.translation();
@@ -559,7 +632,7 @@ export class Dummy {
       this.stun = this.type.stunMax;
       this.dazedGrab = true;
       this.gripMax = this.gripLeft = d.grabHoldDazed;
-      this.stars.visible = true;
+      this.showStars();
     } else {
       this.gripLeft = Math.min(this.gripMax, this.gripLeft + d.grabHitExtend);
     }
@@ -569,7 +642,7 @@ export class Dummy {
   breakFree(away: THREE.Vector3) {
     this.release();
     this.setState('idle');
-    this.stars.visible = false;
+    this.hideStars();
     this.regrabCooldown = 0.5;
     this.capsule.setLinvel({ x: away.x * 3.2, y: 1.6, z: away.z * 3.2 }, true);
     this.tiltVel += (Math.random() < 0.5 ? -1 : 1) * 4;
@@ -580,7 +653,7 @@ export class Dummy {
     if (this.state === 'grabbed') this.release();
     if (this.state === 'carried') this.fromCarried();
     if (this.state === 'ragdoll' || this.state === 'recovering') return;
-    this.stars.visible = false;
+    this.hideStars();
     this.stun = 0;
     this.setState('flying');
     this.capsule.setGravityScale(tuning.dummy.flightGravityScale, true);
@@ -659,7 +732,7 @@ export class Dummy {
     if (this.state === 'grabbed') this.release();
     this.setState('ragdoll');
     this.ragdollStart = now;
-    this.stars.visible = false;
+    this.hideStars();
     const v = this.capsule.linvel();
     this.root.scale.setScalar(1); // 총알처럼 늘어났던 몸을 되돌린 뒤 부위 자리를 잰다
     this.root.updateMatrixWorld(true);
@@ -785,10 +858,11 @@ export class Dummy {
     this.capsule.setLinearDamping(5);
     this.collider.setCollisionGroups(GROUPS.dummy);
     this.stun = 0;
-    this.stars.visible = false;
+    this.hideStars();
     this.marks.clear();
     this.yaw = this.homeYaw;
     this.headYaw = this.headYawVel = this.tilt = this.tiltVel = 0;
+    this.shakeT = -1;
     this.resetPose();
     this.spawnPop = -1;
     this.root.scale.setScalar(1);
@@ -852,7 +926,7 @@ export class Dummy {
           if (this.dazedGrab) {
             this.dazedGrab = false;
             this.stun = 0;
-            this.stars.visible = false;
+            this.shakeOff();
             this.gripMax = this.gripLeft = d.grabHoldFresh;
           } else this.escapeReady = true;
         }
@@ -863,8 +937,8 @@ export class Dummy {
       case 'stunned':
         if (this.stateTime > d.stunTime) {
           this.stun = 0;
-          this.stars.visible = false;
           this.setState('idle');
+          this.shakeOff();
         }
         break;
       case 'flying': {
@@ -897,6 +971,7 @@ export class Dummy {
           for (const p of this.parts) p.mesh.matrixAutoUpdate = true;
           this.resetPose();
           this.setState('idle');
+          this.shakeOff(); // 일어나서도 정신 차리며 고개 털기
         }
         break;
     }
@@ -921,7 +996,11 @@ export class Dummy {
     const head = this.parts[HEAD];
 
     this.marks.update(dt);
-    if (this.stars.visible) this.stars.rotation.y += dt * 5;
+    if (this.stars.visible) this.animStars(dt);
+    if (this.shakeT >= 0) {
+      this.shakeT += dt;
+      if (this.shakeT > tuning.dummy.shakeTime) this.shakeT = -1;
+    }
     this.face.set(this.expression());
     this.face.update(dt);
 
@@ -1024,8 +1103,15 @@ export class Dummy {
     if (this.spawnPop < 0) this.root.scale.set(1 - stretch * 0.5, 1 + stretch, 1 - stretch * 0.5);
 
     const P = this.parts;
-    P[TORSO].pivot.rotation.set(pose.torsoPitch, 0, this.tilt * 0.35);
-    P[HEAD].pivot.rotation.set(pose.headPitch, this.headYaw * 0.9, this.headYaw * 0.15);
+    // 고개 털기: 좌우로 빠르게 몇 번 흔들고 잦아든다. 고개는 살짝 갸웃, 몸통은 반대로 조금
+    let sh = 0;
+    if (this.shakeT >= 0 && (this.state === 'idle' || this.state === 'grabbed')) {
+      const D = tuning.dummy;
+      const u = this.shakeT / D.shakeTime;
+      sh = Math.sin(u * Math.PI * 2 * D.shakeSwings) * Math.min(1, u * 8) * Math.pow(1 - u, 1.3) * D.shakeAmp;
+    }
+    P[TORSO].pivot.rotation.set(pose.torsoPitch, -sh * 0.12, this.tilt * 0.35);
+    P[HEAD].pivot.rotation.set(pose.headPitch, this.headYaw * 0.9 + sh, this.headYaw * 0.15 + sh * 0.3);
     P[ARM_L].pivot.rotation.set(-pose.armUp, 0, pose.armOut);
     P[ARM_R].pivot.rotation.set(-pose.armUp * (this.state === 'flying' ? 0.85 : 1), 0, -pose.armOut);
     P[LEG_L].pivot.rotation.set(pose.legSwing, 0, 0.04 + pose.legOut);
@@ -1112,6 +1198,7 @@ export class Dummy {
     if (s === 'flying') return 'fly';
     if (this.sinceHit < 0.3) return 'hit';
     if (s === 'recovering' && !this.gu.landed) return 'hit'; // 끙차: 질끈 감고 튀어 오른다
+    if (this.shakeT >= 0 && (s === 'idle' || s === 'grabbed')) return 'hit'; // 고개 털 땐 질끈
     if (s === 'ragdoll' || s === 'carried') return 'fly';
     if (s === 'stunned' || (s === 'grabbed' && this.dazedGrab)) return 'stun';
     if (s === 'grabbed') return 'grab';

@@ -99,6 +99,9 @@ export function createPanel(stats: Stats, onReset: () => void) {
   dm.add(d, 'recoverTime', 0.2, 1.5, 0.01);
   dm.add(d, 'getUpCrouch', 0, 0.5, 0.01);
   dm.add(d, 'getUpHop', 0, 1.5, 0.05);
+  dm.add(d, 'shakeTime', 0.1, 1.5, 0.01);
+  dm.add(d, 'shakeSwings', 1, 8, 0.5);
+  dm.add(d, 'shakeAmp', 0, 1.5, 0.05);
   dm.add(d, 'maxRagdolls', 1, 12, 1);
   dm.add(d, 'grabHoldFresh', 0.2, 5, 0.1);
   dm.add(d, 'grabHoldDazed', 0.5, 10, 0.1);

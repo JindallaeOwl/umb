@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { puffyStar } from '../render/shapes';
 import { toonMat } from '../render/toon';
 import { rand } from '../core/pool';
 import { smokeGeometry, smokeMaterial, syncSmokeUniforms } from './smoke';
@@ -106,7 +107,7 @@ const DEFS: Record<ParticleKind, KindDef> = {
   rubble: { geo: rockGeometry(0.11, 'dodeca', 11), color: 0x5f8f9c, max: 90, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true, vary: 0.45, tint: [0.78, 1.1], floorR: 0.11, fadeOut: 0.6 },
   // 아주 작은 부스러기(3~6cm): 돌 조각 사이 크기를 메운다. 꼬리 없음
   grit: { geo: rockGeometry(0.035, 'octa', 5), color: 0x6a97a3, max: 300, gravity: 20, drag: 0.5, bounce: 0.3, grow: 0, vary: 0.45, tint: [0.7, 1.15], floorR: 0.035, fadeOut: 0.9 },
-  star: { geo: new THREE.OctahedronGeometry(0.06, 0), color: 0xffe14d, max: 40, gravity: 0, drag: 2.5, bounce: 0, grow: -1 },
+  star: { geo: puffyStar(0.065), color: 0xffe14d, max: 40, gravity: 0, drag: 2.5, bounce: 0, grow: -1 },
 };
 
 // 파티클 하나에만 따로 주는 값. 호출하는 쪽이 객체 하나를 돌려 쓴다(매번 새로 만들지 않음)
