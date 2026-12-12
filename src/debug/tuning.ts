@@ -64,6 +64,18 @@ export const tuning = {
     grabHoldDazed: 4, // 얼얼한 적을 잡았을 때
     grabHitExtend: 0.35, // 잡은 채로 때릴 때마다 늘어나는 시간
   },
+  // 날아가는 모양 바리에이션: 날릴 때마다 비율대로 하나를 뽑는다
+  flight: {
+    flail: 1, // 발버둥치며 뒤로 젖혀 날아감
+    bullet: 1, // 머리 쪽으로 총알처럼 곧게 날며 길이 방향으로 돎
+    tumble: 1, // 팔다리 벌리고 앞뒤로 공중제비
+    bulletMinSpeed: 14, // 이보다 느리게 날리면 총알은 뽑지 않는다
+    bulletGravity: 0.3, // 총알일 때 중력 배율(낮을수록 곧게 날아감)
+    bulletSpinSlow: 3, // 총알 회전: 천천히(rad/s)
+    bulletSpinFast: 26, // 총알 회전: 빠르게(rad/s)
+    bulletStretch: 0.12, // 총알일 때 길쭉하게 늘어나는 정도
+    tumbleSpin: 10, // 공중제비 회전(rad/s)
+  },
   collide: {
     breakSpeed: 4,
     breakKeep: 0.72,

@@ -142,6 +142,16 @@ export class Dummy {
   private homeYaw = 0; // 처음 선 방향. 플레이어를 쳐다보며 따라 돌지 않는다(제자리에 다시 서면 이 방향)
   private visualQ = new THREE.Quaternion();
   private spin = 0;
+  // 날아가는 모양: 발버둥(캡슐은 선 채) / 총알(머리 쪽으로 곧게, 길이 방향으로 돎) / 공중제비(앞뒤로 구름)
+  // 총알·공중제비는 충돌 캡슐도 몸과 같이 눕혀서, 머리가 벽에 먼저 꽂히게 한다
+  private flyStyle: 'flail' | 'bullet' | 'tumble' = 'flail';
+  private flyRate = 0; // 회전 속도(rad/s)
+  private flyAngle = 0; // 공중제비 각도(물리 스텝 기준)
+  private flyQ = new THREE.Quaternion(); // 캡슐(=몸) 방향
+  private flyFwd = new THREE.Vector3(0, 0, 1); // 공중제비 기준 수평 진행 방향(거의 수직으로 날 때 유지)
+  private world: RAPIER.World;
+  private flyBlocked = false;
+  private readonly onFlyOverlap = () => ((this.flyBlocked = true), false);
   private headYaw = 0;
   private headYawVel = 0;
   private tilt = 0;
@@ -185,7 +195,7 @@ export class Dummy {
     private home: THREE.Vector3,
   ) {
     const k = (this.k = type.scale);
-    const w = phys.world;
+    const w = (this.world = phys.world);
 
     this.capsule = w.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
@@ -578,6 +588,65 @@ export class Dummy {
     const v = vel.clone().multiplyScalar(this.type.launchMul);
     this.capsule.setLinvel(v, true);
     this.preVel.copy(v);
+    this.pickFlyStyle(v);
+  }
+
+  // 날아가는 모양을 뽑는다(비율은 디버그 패널 flight)
+  private pickFlyStyle(v: THREE.Vector3) {
+    const F = tuning.flight;
+    const wB = v.length() >= F.bulletMinSpeed ? F.bullet : 0;
+    const total = F.flail + wB + F.tumble;
+    const r = Math.random() * total;
+    this.flyStyle = total <= 0 ? 'flail' : r < wB ? 'bullet' : r < wB + F.tumble ? 'tumble' : 'flail';
+    const sign = Math.random() < 0.5 ? -1 : 1;
+    if (this.flyStyle === 'bullet') {
+      // 천천히 도는 것과 빠르게 도는 것 중 하나(사이 값은 밋밋해서 둘로 나눈다)
+      this.flyRate = sign * (Math.random() < 0.5 ? F.bulletSpinSlow : F.bulletSpinFast) * rand(0.8, 1.2);
+      this.capsule.setGravityScale(F.bulletGravity, true);
+    } else {
+      this.flyRate = F.tumbleSpin * rand(0.8, 1.2);
+    }
+    this.flyAngle = 0;
+    this.spin = 0;
+    this.flyQ.copy(this.visualQ);
+    _v.set(v.x, 0, v.z);
+    if (_v.lengthSq() > 1e-4) this.flyFwd.copy(_v.normalize());
+  }
+
+  // 총알·공중제비: 캡슐을 몸 방향대로 돌린다(물리 스텝마다)
+  private steerFlight(dt: number) {
+    const v = this.capsule.linvel();
+    if (this.flyStyle === 'bullet') {
+      _d.set(v.x, v.y, v.z);
+      const sp = _d.length();
+      if (sp > 0.5) _q.setFromUnitVectors(UP, _d.divideScalar(sp));
+      else _q.copy(this.flyQ);
+    } else {
+      this.flyAngle += this.flyRate * dt;
+      _v.set(v.x, 0, v.z);
+      if (_v.lengthSq() > 0.25) this.flyFwd.copy(_v.normalize());
+      const f = this.flyFwd;
+      _d.crossVectors(UP, f); // 옆 축: 이 축으로 돌면 머리가 앞으로 넘어간다
+      _q.setFromAxisAngle(_d, this.flyAngle).multiply(_q2.setFromAxisAngle(UP, Math.atan2(-f.x, -f.z)));
+    }
+    // 돌린 캡슐이 벽·바닥에 박히면 CCD가 움직임만 막고 충돌은 알리지 않아, 벽에 눌린 채 미끄러진다.
+    // 새 각도에서 무언가와 겹치면 이번 스텝은 돌리지 않는다(그대로 날아가 부딪히며 정상적으로 벽꿍)
+    _q3.copy(this.flyQ).slerp(_q, 1 - Math.exp(-20 * dt));
+    this.flyBlocked = false;
+    this.world.intersectionsWithShape(this.capsule.translation(), _q3, this.collider.shape, this.onFlyOverlap, undefined, this.collider.collisionGroups(), undefined, this.capsule);
+    if (this.flyBlocked) {
+      if (this.flyStyle === 'tumble') this.flyAngle -= this.flyRate * dt;
+      return;
+    }
+    this.flyQ.copy(_q3);
+    this.capsule.setRotation(this.flyQ, true);
+  }
+
+  /** 중심에서 방향 n 쪽으로 몸이 뻗은 길이(캡슐이 누워 있으면 길어진다) — 벽꿍 자리 계산용 */
+  reach(n: THREE.Vector3) {
+    const r = this.capsule.rotation();
+    _v.set(0, 1, 0).applyQuaternion(_q.set(r.x, r.y, r.z, r.w));
+    return (0.3 + 0.65 * Math.abs(_v.dot(n))) * this.k;
   }
 
   // 비행 중 속도를 직접 깎는다(사물을 부술 때)
@@ -592,6 +661,7 @@ export class Dummy {
     this.ragdollStart = now;
     this.stars.visible = false;
     const v = this.capsule.linvel();
+    this.root.scale.setScalar(1); // 총알처럼 늘어났던 몸을 되돌린 뒤 부위 자리를 잰다
     this.root.updateMatrixWorld(true);
     for (const p of this.parts) {
       p.mesh.getWorldPosition(_v);
@@ -609,6 +679,7 @@ export class Dummy {
       p.mesh.matrixAutoUpdate = false;
     }
     this.capsule.setEnabled(false);
+    this.capsule.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
   }
 
   // 래그돌 부위 하나를 때림 (바닥에 쓰러진 허수아비 저글링)
@@ -708,6 +779,7 @@ export class Dummy {
     this.capsule.setEnabled(true);
     this.capsule.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
     this.capsule.setTranslation({ x: this.home.x, y: CENTER_Y * this.k, z: this.home.z }, true);
+    this.capsule.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
     this.capsule.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.capsule.setGravityScale(1, true);
     this.capsule.setLinearDamping(5);
@@ -762,6 +834,7 @@ export class Dummy {
     if (this.state === 'flying') {
       const v = this.capsule.linvel();
       this.preVel.set(v.x, v.y, v.z);
+      if (this.flyStyle !== 'flail') this.steerFlight(1 / 60);
     }
   }
 
@@ -887,9 +960,30 @@ export class Dummy {
     this.squash = damp(this.squash, 0, 14, dt);
 
     const target = _q.setFromAxisAngle(UP, this.yaw);
-    const pose = { armUp: 0, armOut: 0.08, legSwing: 0, torsoPitch: 0, headPitch: 0 };
+    const pose = { armUp: 0, armOut: 0.08, legSwing: 0, legOut: 0, torsoPitch: 0, headPitch: 0 };
+    let roll = 0;
+    let stretch = 0;
 
-    if (this.state === 'flying') {
+    if (this.state === 'flying' && this.flyStyle === 'bullet') {
+      // 총알: 머리부터 곧게, 팔은 몸에 붙이고 다리는 모은 채 길이 방향으로 빙글
+      const v = this.capsule.linvel();
+      this.spin += dt * this.flyRate;
+      roll = this.spin;
+      stretch = tuning.flight.bulletStretch * clamp(Math.hypot(v.x, v.y, v.z) / 25, 0, 1);
+      pose.armOut = IDLE_ARM;
+      pose.legSwing = Math.sin(this.time * 45) * 0.04;
+      pose.legOut = -0.03;
+      pose.headPitch = -0.15;
+      this.visualQ.slerp(this.flyQ, 1 - Math.exp(-30 * dt));
+    } else if (this.state === 'flying' && this.flyStyle === 'tumble') {
+      // 공중제비: 팔다리를 대자로 벌리고 앞뒤로 휙휙 구른다
+      pose.armUp = 0.25;
+      pose.armOut = 1.35 + Math.sin(this.time * 13) * 0.12;
+      pose.legOut = 0.32;
+      pose.legSwing = Math.sin(this.time * 11) * 0.15;
+      pose.headPitch = 0.25;
+      this.visualQ.slerp(this.flyQ, 1 - Math.exp(-30 * dt));
+    } else if (this.state === 'flying') {
       // 날아가는 방향의 반대를 보고, 뒤로 젖혀진 채 빙글 돈다
       const v = this.capsule.linvel();
       const hs = Math.hypot(v.x, v.z);
@@ -926,14 +1020,16 @@ export class Dummy {
       this.visualQ.slerp(target, 1 - Math.exp(-14 * dt));
     }
     this.root.quaternion.copy(this.visualQ);
+    if (roll) this.root.quaternion.multiply(_q2.setFromAxisAngle(UP, roll));
+    if (this.spawnPop < 0) this.root.scale.set(1 - stretch * 0.5, 1 + stretch, 1 - stretch * 0.5);
 
     const P = this.parts;
     P[TORSO].pivot.rotation.set(pose.torsoPitch, 0, this.tilt * 0.35);
     P[HEAD].pivot.rotation.set(pose.headPitch, this.headYaw * 0.9, this.headYaw * 0.15);
     P[ARM_L].pivot.rotation.set(-pose.armUp, 0, pose.armOut);
     P[ARM_R].pivot.rotation.set(-pose.armUp * (this.state === 'flying' ? 0.85 : 1), 0, -pose.armOut);
-    P[LEG_L].pivot.rotation.set(pose.legSwing, 0, 0.04);
-    P[LEG_R].pivot.rotation.set(-pose.legSwing, 0, -0.04);
+    P[LEG_L].pivot.rotation.set(pose.legSwing, 0, 0.04 + pose.legOut);
+    P[LEG_R].pivot.rotation.set(-pose.legSwing, 0, -0.04 - pose.legOut);
     const sq = this.squash;
     head.mesh.scale.set(1 + sq * 0.25, 1 - sq * 0.2, 1 + sq * 0.15);
   }

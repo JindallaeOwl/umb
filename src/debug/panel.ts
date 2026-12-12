@@ -104,6 +104,18 @@ export function createPanel(stats: Stats, onReset: () => void) {
   dm.add(d, 'grabHoldDazed', 0.5, 10, 0.1);
   dm.add(d, 'grabHitExtend', 0, 2, 0.05);
 
+  const fl = gui.addFolder('flight');
+  const ft = tuning.flight;
+  fl.add(ft, 'flail', 0, 3, 0.1);
+  fl.add(ft, 'bullet', 0, 3, 0.1);
+  fl.add(ft, 'tumble', 0, 3, 0.1);
+  fl.add(ft, 'bulletMinSpeed', 0, 40, 0.5);
+  fl.add(ft, 'bulletGravity', 0, 1.5, 0.05);
+  fl.add(ft, 'bulletSpinSlow', 0, 15, 0.5);
+  fl.add(ft, 'bulletSpinFast', 5, 50, 0.5);
+  fl.add(ft, 'bulletStretch', 0, 0.4, 0.01);
+  fl.add(ft, 'tumbleSpin', 2, 25, 0.5);
+
   const co = gui.addFolder('collide');
   const c = tuning.collide;
   co.add(c, 'breakSpeed', 0, 20, 0.5);

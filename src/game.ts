@@ -254,7 +254,7 @@ export class Game {
       if (into < c.wallSpeed) return;
       const s = clamp(into / 32, 0, 1);
       const isFloor = _n.y > 0.7;
-      _pt.copy(d.center).addScaledVector(_n, -0.3 * d.k);
+      _pt.copy(d.center).addScaledVector(_n, -d.reach(_n)); // 누워 날아가면(총알) 머리 끝이 닿은 자리
       if (isFloor) _pt.y = 0;
       const W = tuning.walls;
 
