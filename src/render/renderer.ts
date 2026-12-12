@@ -29,8 +29,9 @@ export class Graphics {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    this.scene.background = new THREE.Color(0x26323d);
-    this.scene.fog = new THREE.Fog(0x26323d, 30, 70);
+    // 하늘 돔(field.ts)이 덮지만, 지평선 색을 바탕·안개에도 맞춰 들판 끝이 하늘에 녹아들게
+    this.scene.background = new THREE.Color(0xcfe8f5);
+    this.scene.fog = new THREE.Fog(0xcfe8f5, 40, 110);
 
     this.camera = new THREE.PerspectiveCamera(this.baseFov, innerWidth / innerHeight, 0.05, 120);
     this.handCamera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.01, 5);

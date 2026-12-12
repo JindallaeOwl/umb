@@ -3,16 +3,15 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { toonMesh, toonVertexMat, paint } from '../render/toon';
 import { WALL_COLOR, BAND_COLOR, WALL_H, WALL_T } from './walls';
+import { FIELD_COLORS, hillGeometry } from './field';
 
 export const ARENA_HALF = 13;
-export const YARD_HALF = 34; // 벽 너머 빈 마당
+export const YARD_HALF = 34; // 벽 너머 들판에서 허수아비·플레이어가 갈 수 있는 범위(투명 벽)
 
 const C = {
   floor: 0xb9a68a,
   floorPatch: 0xa8957a,
-  yard: 0x9c9a86,
-  fence: 0xe6d3a8,
-  fencePost: 0xc9b48a,
+  yard: FIELD_COLORS.ground,
   pillar: 0xc2665a,
   trim: 0xe6d3a8,
 };
@@ -48,10 +47,23 @@ export function buildArena(scene: THREE.Scene, phys: Physics) {
   // 바닥: 마당까지 한 충돌체. 방 바닥은 그 위에 색만 다르게 얹는다
   const Y = YARD_HALF;
   staticBox(scene, phys, [Y * 2, 1, Y * 2], [0, -0.5, 0], C.yard, { noMesh: true });
+  const rect = (w: number, d: number, x: number, z: number, color: number) => {
+    const g = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(x, 0, z);
+    g.deleteAttribute('uv'); // 언덕과 합치려면 속성이 같아야 한다
+    return paint(g, color);
+  };
+  // 들판 바닥은 지평선(안개 끝)까지. 방 바닥과 겹치면 멀리서 깜빡이므로 방 자리는 비우고 둘레 4장으로 깐다
+  const R = H + t; // 방 바닥 반폭
+  const F = 130; // 들판 반폭
+  const side = F - R;
   const ground = new THREE.Mesh(
     mergeGeometries([
-      paint(new THREE.PlaneGeometry(Y * 2, Y * 2).rotateX(-Math.PI / 2).translate(0, -0.004, 0), C.yard),
-      paint(new THREE.PlaneGeometry(H * 2 + t * 2, H * 2 + t * 2).rotateX(-Math.PI / 2), C.floor),
+      rect(F * 2, side, 0, -(R + side / 2), C.yard),
+      rect(F * 2, side, 0, R + side / 2, C.yard),
+      rect(side, R * 2, -(R + side / 2), 0, C.yard),
+      rect(side, R * 2, R + side / 2, 0, C.yard),
+      rect(R * 2, R * 2, 0, 0, C.floor),
+      hillGeometry(), // 먼 언덕도 같은 메시에(드로우콜 절약)
     ]),
     toonVertexMat(),
   );
@@ -83,23 +95,7 @@ export function buildArena(scene: THREE.Scene, phys: Physics) {
     }
   scene.add(toonMesh(mergeGeometries(cornerGeos), WALL_COLOR, { outline: 0.03, cast: false, mat: toonVertexMat() }));
 
-  // 마당 가장자리: 낮은 울타리(모양) + 높은 투명 벽(허수아비가 세상 밖으로 날아가지 않게)
-  const fenceGeos: THREE.BufferGeometry[] = [];
-  for (let i = -Y; i <= Y; i += 3) {
-    for (const [x, z] of [
-      [i, -Y],
-      [i, Y],
-      [-Y, i],
-      [Y, i],
-    ]) fenceGeos.push(paint(new THREE.BoxGeometry(0.22, 1.2, 0.22).translate(x, 0.6, z), C.fencePost));
-  }
-  for (const h of [0.45, 0.95]) {
-    fenceGeos.push(paint(new THREE.BoxGeometry(Y * 2, 0.12, 0.08).translate(0, h, -Y), C.fence));
-    fenceGeos.push(paint(new THREE.BoxGeometry(Y * 2, 0.12, 0.08).translate(0, h, Y), C.fence));
-    fenceGeos.push(paint(new THREE.BoxGeometry(0.08, 0.12, Y * 2).translate(-Y, h, 0), C.fence));
-    fenceGeos.push(paint(new THREE.BoxGeometry(0.08, 0.12, Y * 2).translate(Y, h, 0), C.fence));
-  }
-  scene.add(toonMesh(mergeGeometries(fenceGeos), C.fence, { outline: false, cast: false, mat: toonVertexMat() }));
+  // 들판 가장자리: 높은 투명 벽(허수아비가 세상 밖으로 날아가지 않게)
   const FH = 12;
   for (const [size, pos] of [
     [[Y * 2, FH, 1], [0, FH / 2, -Y - 0.5]],

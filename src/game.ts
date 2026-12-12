@@ -7,6 +7,7 @@ import { Physics, type Owner } from './physics/world';
 import { buildArena, ARENA_HALF } from './world/arena';
 import { Walls, WALL_COLOR, BAND_COLOR, WALL_T } from './world/walls';
 import { Props } from './world/props';
+import { Field } from './world/field';
 import { Dummy, DUMMY_TYPES } from './enemy/dummy';
 import { Player } from './player/controller';
 import { Hands } from './player/hands';
@@ -36,6 +37,7 @@ export class Game {
   private dummies: Dummy[] = [];
   private props!: Props;
   private walls!: Walls;
+  private field!: Field;
   private cam = new CameraFX();
   private particles!: Particles;
   private smokeFx!: SmokeFx;
@@ -63,6 +65,7 @@ export class Game {
     const scene = this.gfx.scene;
 
     buildArena(scene, this.phys);
+    this.field = new Field(scene, ARENA_HALF + WALL_T);
     this.walls = new Walls(this.phys, scene, ARENA_HALF);
     this.props = new Props(this.phys, scene);
     this.dummies = [
@@ -242,7 +245,7 @@ export class Game {
       const inRoom = Math.abs(_pt.x) < ARENA_HALF + 1 && Math.abs(_pt.z) < ARENA_HALF + 1;
       _pt.y = 0;
       _n.set(0, 1, 0);
-      this.decals.dent(_pt, _n, dia, inRoom ? 0xb9a68a : 0x9c9a86);
+      this.decals.dent(_pt, _n, dia, inRoom ? 0xb9a68a : 0x4f8a3a);
       return;
     }
     const t = col.translation();
@@ -284,6 +287,7 @@ export class Game {
     this.player.eye(camera.position, f.alpha).add(this.cam.offset);
     camera.rotation.set(this.player.pitch + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z, 'YXZ');
     camera.updateMatrixWorld();
+    this.field.update(this.now, camera.position); // 바람도 히트스톱 동안 같이 멈춘다
     this.sfx.listen(camera);
     const fov = this.gfx.baseFov + this.cam.fovOffset();
     if (Math.abs(fov - this.lastFov) > 0.01) {
