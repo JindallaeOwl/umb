@@ -8,12 +8,12 @@ import { tuning } from '../debug/tuning';
 //   slap: 손바닥 '착'(젖은 수건 타격을 짧게 가공) / punch: 몸이 벽에 꽂히는 묵직한 타격(벽꿍에 겹침)
 //   thud: 몸이 벽·바닥에 부딪힘 / slam: 세게 부딪힐 때 겹치는 '쾅' / boom: 아주 셀 때 겹치는 폭발 '콰앙'
 //   crash: 나무 부서짐 / whoosh: 가볍게 휘두름 / swing: 묵직하게 휘두름
-//   grab: 옷 움켜쥠 / ding: 퍼펙트 타이밍 / fly: 날아갈 때 (없으면 swing을 음높이 올려 쓴다)
+//   pop: 카툰 '뿅'(벽 메워짐·허수아비 다시 서기) / grab: 옷 움켜쥠 / ding: 퍼펙트 타이밍 / fly: 날아갈 때 (없으면 swing을 음높이 올려 쓴다)
 //   차지 소리는 녹음 없이 합성한다(chargeStart 참고)
 // 출처는 src/assets/sfx/CREDITS.txt
 const FILES = import.meta.glob('../assets/sfx/*/*.{ogg,mp3,wav}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 export type SfxEvent =
-  | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly';
+  | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly' | 'pop';
 
 const smooth = (a: number, b: number, x: number) => {
   const k = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -419,6 +419,21 @@ export class Sfx {
     ch.lfo.stop(t + 0.08);
     setTimeout(() => ch.bus.disconnect(), 200);
     this.charge = null;
+  }
+
+  // 카툰 '뿅' (벽 구멍이 메워질 때, 허수아비가 사라지고 다시 설 때). 파일이 없으면 짧게 올라가는 음
+  pop(p?: THREE.Vector3, pitch = 1, gain = 0.7) {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.spot(p);
+    if (this.sample('pop', gain, pitch, { dest: out })) return;
+    const osc = ctx.createOscillator();
+    osc.frequency.setValueAtTime(320 * pitch, t);
+    osc.frequency.exponentialRampToValueAtTime(900 * pitch, t + 0.07);
+    this.chain(osc, this.env(ctx, gain * 0.3, 0.003, 0.08, t), out);
+    osc.start(t);
+    osc.stop(t + 0.12);
   }
 
   ding() {

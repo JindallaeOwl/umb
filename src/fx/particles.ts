@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { toonMat } from '../render/toon';
 import { rand } from '../core/pool';
 
-export type ParticleKind = 'tooth' | 'spit' | 'blood' | 'dust' | 'chip' | 'star';
+export type ParticleKind = 'tooth' | 'spit' | 'blood' | 'dust' | 'chip' | 'star' | 'rubble';
 
 interface KindDef {
   geo: THREE.BufferGeometry;
@@ -20,6 +20,7 @@ const DEFS: Record<ParticleKind, KindDef> = {
   blood: { geo: new THREE.IcosahedronGeometry(0.022, 0), color: 0xd8262e, max: 160, gravity: 16, drag: 0.8, bounce: -1, grow: -0.2 },
   dust: { geo: new THREE.IcosahedronGeometry(0.18, 1), color: 0xf3ead8, max: 120, gravity: -0.6, drag: 3.5, bounce: 0.1, grow: 1.6 },
   chip: { geo: new THREE.BoxGeometry(0.09, 0.03, 0.05), color: 0xd9a05b, max: 140, gravity: 18, drag: 0.6, bounce: 0.3, grow: 0 },
+  rubble: { geo: new THREE.BoxGeometry(0.2, 0.15, 0.17), color: 0x5f8f9c, max: 90, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0 },
   star: { geo: new THREE.OctahedronGeometry(0.06, 0), color: 0xffe14d, max: 40, gravity: 0, drag: 2.5, bounce: 0, grow: -1 },
 };
 
@@ -158,6 +159,7 @@ export class Particles {
       dust: new Group(scene, DEFS.dust),
       chip: new Group(scene, DEFS.chip),
       star: new Group(scene, DEFS.star),
+      rubble: new Group(scene, DEFS.rubble),
     };
   }
 

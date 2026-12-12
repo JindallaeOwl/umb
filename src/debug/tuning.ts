@@ -63,6 +63,16 @@ export const tuning = {
     chainTransfer: 0.8,
     chainKeep: 0.45,
   },
+  // 벽꿍 3단계: 약하면 균열, 중간이면 표면이 깨져 돌 조각이 튐, 세면 벽이 부서지고 뚫고 날아감 (세기 = 벽으로 파고드는 속도 / 32)
+  walls: {
+    chipFrom: 0.3, // 이 세기부터 표면이 깨져 돌 조각이 튄다
+    breakFrom: 0.7, // 이 세기부터 벽을 뚫는다
+    breakRadius: 0.9, // 맞은 자리에서 이 반경(m)에 걸친 패널까지 같이 부서진다
+    breakKeep: 0.7, // 벽을 뚫고 나서 남는 비행 속도 비율
+    pieceSpeed: 1, // 벽 조각이 날아가는 세기
+    restoreTime: 4, // 구멍이 다시 메워지기까지 (초)
+    respawnDelay: 1.2, // 밖으로 나간 허수아비가 바닥에 누운 뒤 사라지기까지 (초)
+  },
   fx: {
     hitstop: true,
     hitstopMin: 0.03,

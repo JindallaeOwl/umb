@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { Loop, type FrameInfo } from './core/loop';
 import { Input } from './core/input';
-import { clamp } from './core/pool';
+import { clamp, rand } from './core/pool';
 import { Graphics } from './render/renderer';
 import { Physics, type Owner } from './physics/world';
-import { buildArena } from './world/arena';
+import { buildArena, ARENA_HALF } from './world/arena';
+import { Walls, WALL_COLOR, BAND_COLOR } from './world/walls';
 import { Props } from './world/props';
 import { Dummy, DUMMY_TYPES } from './enemy/dummy';
 import { Player } from './player/controller';
@@ -20,6 +21,8 @@ import { createPanel, type Stats } from './debug/panel';
 
 const _n = new THREE.Vector3();
 const _pt = new THREE.Vector3();
+const _clipLo = new THREE.Vector3();
+const _clipHi = new THREE.Vector3();
 
 export class Game {
   private gfx: Graphics;
@@ -31,6 +34,7 @@ export class Game {
   private slap!: SlapSystem;
   private dummies: Dummy[] = [];
   private props!: Props;
+  private walls!: Walls;
   private cam = new CameraFX();
   private particles!: Particles;
   private decals!: Decals;
@@ -57,6 +61,7 @@ export class Game {
     const scene = this.gfx.scene;
 
     buildArena(scene, this.phys);
+    this.walls = new Walls(this.phys, scene, ARENA_HALF);
     this.props = new Props(this.phys, scene);
     this.dummies = [
       new Dummy(0, DUMMY_TYPES.normal, this.phys, scene, new THREE.Vector3(-3, 0, 0)),
@@ -70,6 +75,19 @@ export class Game {
       if (tuning.fx.decals && Math.random() < 0.5) this.decals.splat(p, 0.12 + Math.random() * 0.18);
     });
     this.impact = new Impact(this.loop, this.gfx, this.cam, this.particles, this.sfx);
+    // 구멍이 메워지는 '뿅', 허수아비가 사라지고 다시 서는 '뿅'
+    this.walls.onRestore = (pos, n) => {
+      this.sfx.pop(pos, rand(0.85, 1.05));
+      _pt.copy(pos).addScaledVector(n, 0.6);
+      this.particles.burst('dust', _pt, n, 10, [1, 3.5], 1, [0.35, 0.6], [0.7, 1.2]);
+    };
+    for (const d of this.dummies) {
+      d.onPoof = (pos, appear) => {
+        this.sfx.pop(pos, appear ? 1.15 : 0.9, appear ? 0.8 : 0.6);
+        this.particles.burst('dust', pos, _n.set(0, 1, 0), appear ? 12 : 9, [1.5, 4], 1, [0.35, 0.6], [0.8, 1.4]);
+        if (appear) this.particles.burst('star', pos, _n.set(0, 1, 0), 6, [2, 4], 1, [0.3, 0.5], [1, 1.4]);
+      };
+    }
     this.slap = new SlapSystem({
       input: this.input,
       player: this.player,
@@ -103,6 +121,7 @@ export class Game {
     this.slap.reset();
     this.player.reset();
     this.props.reset();
+    this.walls.reset();
     for (const d of this.dummies) d.reset();
     this.particles.clear();
     this.decals.clear();
@@ -125,6 +144,7 @@ export class Game {
     const ragdolls = this.dummies.filter((d) => d.state === 'ragdoll').length;
     for (const d of this.dummies) d.postStep(dt, this.now, this.player.position, ragdolls);
     this.props.step(dt);
+    this.walls.step(dt);
   }
 
   private onCollision(h1: number, h2: number) {
@@ -168,7 +188,7 @@ export class Game {
       return;
     }
 
-    if (other.kind === 'static') {
+    if (other.kind === 'static' || other.kind === 'wall') {
       // 접촉 법선(벽 → 허수아비 방향)
       const otherCol = this.phys.world.getCollider(otherHandle);
       let found = false;
@@ -185,9 +205,66 @@ export class Game {
       const isFloor = _n.y > 0.7;
       _pt.copy(d.center).addScaledVector(_n, -0.3 * d.k);
       if (isFloor) _pt.y = 0;
-      if (tuning.fx.decals) this.decals.crack(_pt, _n, (isFloor ? 0.6 : 0.8) + s * 1.4);
+      const W = tuning.walls;
+
+      if (other.kind === 'wall') {
+        // 3단계: 세면 뚫고 나간다
+        if (s >= W.breakFrom) {
+          for (const p of this.walls.smash(other.id, _pt, v)) this.decals.hideCracksIn(p.pos, 1);
+          d.setFlightVelocity(v.clone().multiplyScalar(W.breakKeep));
+          this.particles.burst('rubble', _pt, dir, 10 + Math.floor(s * 8), [3, 9], 0.9, [1.2, 2], [0.8, 1.6]);
+          this.particles.burst('dust', _pt, _n, 14, [1, 5], 1, [0.5, 0.9], [0.9, 1.6]);
+          this.impact.hit({ strength: s, point: _pt.clone(), dir, kind: 'wall' });
+          return;
+        }
+        // 2단계: 표면이 깨져 돌 조각이 방 안으로 튄다
+        if (s >= W.chipFrom) {
+          const k = (s - W.chipFrom) / Math.max(0.01, W.breakFrom - W.chipFrom);
+          this.particles.burst('rubble', _pt, _n, 4 + Math.floor(k * 8), [2, 5 + k * 3], 0.8, [1, 1.6], [0.6, 1.2 + k * 0.4]);
+        }
+      }
+      // 1단계(+2단계): 입체로 파인 자국. 세게 꽂히면 몸통만 하게(지름 ~1.4m), 약하면 그 절반
+      if (tuning.fx.decals) this.placeDent(otherCol, other.kind === 'wall', isFloor, (0.65 + s * 0.8) * d.k);
       this.impact.hit({ strength: s, point: _pt.clone(), dir, kind: isFloor ? 'floor' : 'wall' });
     }
+  }
+
+  // 자국을 맞은 면에 딱 붙인다. 면 폭에 맞춰 크기·위치를 줄이고, 면 밖(기둥 모서리 너머·받침)은 잘라 낸다.
+  // 벽·모서리 기둥의 아래 띠는 1cm 튀어나와 있어서 띠에 걸치면 그만큼 앞으로 낸다(안 그러면 각도에 따라 가려진다)
+  private placeDent(col: { translation(): { x: number; y: number; z: number }; shape: unknown }, isWall: boolean, isFloor: boolean, dia: number) {
+    if (isFloor) {
+      const inRoom = Math.abs(_pt.x) < ARENA_HALF + 1 && Math.abs(_pt.z) < ARENA_HALF + 1;
+      _pt.y = 0;
+      _n.set(0, 1, 0);
+      this.decals.dent(_pt, _n, dia, inRoom ? 0xb9a68a : 0x9c9a86);
+      return;
+    }
+    const t = col.translation();
+    if (!isWall && Math.max(Math.abs(t.x), Math.abs(t.z)) > ARENA_HALF + 2) return; // 마당 끝 투명 벽
+    const he = (col.shape as { halfExtents?: { x: number; y: number; z: number } }).halfExtents;
+    if (!he) return;
+    const ax = Math.abs(_n.x) >= Math.abs(_n.z) ? 'x' : 'z';
+    const tx = ax === 'x' ? 'z' : 'x';
+    const sg = Math.sign(_n[ax]) || 1;
+    const corner = !isWall && Math.max(Math.abs(t.x), Math.abs(t.z)) > ARENA_HALF;
+    // 면 범위(가로 lo~hi, 세로 y0~y1)
+    const lo = isWall ? -ARENA_HALF : t[tx] - he[tx];
+    const hi = isWall ? ARENA_HALF : t[tx] + he[tx];
+    const y0 = isWall || corner ? 0 : 0.4; // 방 안 기둥은 받침 위부터
+    const y1 = t.y + he.y;
+    dia = Math.min(dia, (hi - lo) * 0.85);
+    const m = dia * 0.55; // 둘레 돌 조각까지의 반지름
+    _pt[tx] = lo + m < hi - m ? clamp(_pt[tx], lo + m, hi - m) : (lo + hi) / 2;
+    _pt.y = clamp(_pt.y, y0 + dia * 0.5, y1 - m);
+    const onBand = (isWall || corner) && _pt.y - m < 1.1;
+    _pt[ax] = t[ax] + sg * (he[ax] + (onBand ? 0.01 : 0));
+    _clipLo.set(-1e4, y0, -1e4);
+    _clipHi.set(1e4, y1, 1e4);
+    _clipLo[tx] = lo;
+    _clipHi[tx] = hi;
+    _n.set(0, 0, 0)[ax] = sg; // 면에 똑바로
+    const color = isWall || corner ? (_pt.y < 1.1 ? BAND_COLOR : WALL_COLOR) : 0xc2665a;
+    this.decals.dent(_pt, _n, dia, color, _clipLo, _clipHi);
   }
 
   // ── 렌더 ───────────────────────────────────
@@ -221,6 +298,7 @@ export class Game {
     );
     for (const d of this.dummies) d.render(f.alpha, f.simDt);
     this.props.render(f.alpha);
+    this.walls.render(f.alpha, f.simDt);
     this.particles.update(f.simDt);
 
     // 조준점이 맞힐 때 톡 튄다

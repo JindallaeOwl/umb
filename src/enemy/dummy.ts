@@ -107,6 +107,9 @@ export class Dummy {
   private stars: THREE.Group;
   private holdTarget = new THREE.Vector3();
   readonly preVel = new THREE.Vector3();
+  private spawnPop = -1; // 제자리에 '뿅' 다시 설 때 크기 튀기는 시간 (<0 이면 끝)
+  /** 사라지거나(appear=false) 다시 나타날 때(appear=true) — 먼지·소리용 */
+  onPoof?: (pos: THREE.Vector3, appear: boolean) => void;
   private time = rand(0, 10);
 
   constructor(
@@ -414,6 +417,13 @@ export class Dummy {
     this.ragdollStart = Math.max(this.ragdollStart, now - tuning.dummy.ragdollTime * 0.5);
   }
 
+  private respawn(at: { x: number; y: number; z: number }) {
+    this.onPoof?.(new THREE.Vector3(at.x, at.y, at.z), false);
+    this.reset();
+    this.spawnPop = 0;
+    this.onPoof?.(new THREE.Vector3(this.home.x, CENTER_Y * this.k, this.home.z), true);
+  }
+
   private recover() {
     const pelvis = this.parts[PELVIS].body.translation();
     const lim = ARENA_HALF - 0.6;
@@ -468,6 +478,8 @@ export class Dummy {
     this.handprint.visible = false;
     this.headYaw = this.headYawVel = this.tilt = this.tiltVel = 0;
     this.resetPose();
+    this.spawnPop = -1;
+    this.root.scale.setScalar(1);
     this.syncCapsule(true);
     this.setState('idle');
   }
@@ -521,7 +533,8 @@ export class Dummy {
         const v = this.capsule.linvel();
         const speed = Math.hypot(v.x, v.y, v.z);
         const t = this.capsule.translation();
-        const nearGround = t.y < CENTER_Y * this.k + 0.08 && v.y <= 0.5;
+        // 바닥을 스치듯 빠르게 날아가는 중이면 아직 래그돌로 바꾸지 않는다(벽에 꽂히는 판정을 놓치지 않게)
+        const nearGround = t.y < CENTER_Y * this.k + 0.08 && v.y <= 0.5 && Math.hypot(v.x, v.z) < 10;
         if ((this.stateTime > 0.25 && speed < d.ragdollSpeed) || (this.stateTime > 0.3 && nearGround) || this.stateTime > 3.5) {
           this.toRagdoll(now);
         }
@@ -531,6 +544,13 @@ export class Dummy {
         const pv = this.parts[PELVIS].body.linvel();
         const still = Math.hypot(pv.x, pv.y, pv.z) < 0.6;
         const overCap = ragdollCount > d.maxRagdolls;
+        // 벽을 뚫고 마당으로 나갔으면 잠깐 누워 있다가 '뿅' 사라지고 제자리에 다시 선다
+        const pp = this.parts[PELVIS].body.translation();
+        if (Math.abs(pp.x) > ARENA_HALF || Math.abs(pp.z) > ARENA_HALF) {
+          const wait = tuning.walls.respawnDelay;
+          if ((now - this.ragdollStart > wait && still) || now - this.ragdollStart > wait + 2.5 || overCap) this.respawn(pp);
+          break;
+        }
         if ((now - this.ragdollStart > d.ragdollTime && still) || now - this.ragdollStart > d.ragdollTime + 2 || overCap) this.recover();
         break;
       }
@@ -607,6 +627,17 @@ export class Dummy {
     }
 
     this.root.position.lerpVectors(this.prevC, this.currC, alpha);
+    // '뿅': 0에서 살짝 넘치게 커졌다가 제 크기로
+    if (this.spawnPop >= 0) {
+      this.spawnPop += dt;
+      const t = Math.min(1, this.spawnPop / 0.32);
+      const sc = t < 0.6 ? (t / 0.6) * 1.18 : 1.18 - ((t - 0.6) / 0.4) * 0.18;
+      this.root.scale.setScalar(Math.max(0.001, sc));
+      if (t >= 1) {
+        this.spawnPop = -1;
+        this.root.scale.setScalar(1);
+      }
+    }
 
     // 머리·몸통 스프링
     this.headYawVel += (-this.headYaw * 160 - this.headYawVel * 9) * dt;

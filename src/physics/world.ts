@@ -26,6 +26,7 @@ export const GROUPS = {
 
 export type Owner =
   | { kind: 'static' }
+  | { kind: 'wall'; id: number } // 부서지는 벽 패널
   | { kind: 'player' }
   | { kind: 'dummy'; id: number }
   | { kind: 'ragdoll'; id: number; part: number }

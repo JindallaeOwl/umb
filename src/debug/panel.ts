@@ -101,6 +101,16 @@ export function createPanel(stats: Stats, onReset: () => void) {
   co.add(c, 'chainTransfer', 0, 1.5, 0.05);
   co.add(c, 'chainKeep', 0, 1, 0.05);
 
+  const wa = gui.addFolder('walls');
+  const w = tuning.walls;
+  wa.add(w, 'chipFrom', 0, 1, 0.05);
+  wa.add(w, 'breakFrom', 0, 1, 0.05);
+  wa.add(w, 'breakRadius', 0, 2, 0.05);
+  wa.add(w, 'breakKeep', 0, 1, 0.05);
+  wa.add(w, 'pieceSpeed', 0, 2, 0.05);
+  wa.add(w, 'restoreTime', 1, 15, 0.5);
+  wa.add(w, 'respawnDelay', 0, 5, 0.1);
+
   const pl = gui.addFolder('player');
   const p = tuning.player;
   pl.add(p, 'speed', 1, 15, 0.1);
@@ -109,7 +119,7 @@ export function createPanel(stats: Stats, onReset: () => void) {
   pl.add(p, 'mouseSensitivity', 0.0005, 0.006, 0.0001);
 
   gui.add({ reset: onReset }, 'reset');
-  for (const folder of [sl, dm, co, pl]) folder.close();
+  for (const folder of [sl, dm, co, wa, pl]) folder.close();
 
   return {
     toggle() {

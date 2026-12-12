@@ -59,8 +59,14 @@ export function outlineMat(thickness: number): THREE.ShaderMaterial {
       vertexShader: /* glsl */ `
         uniform float thickness;
         void main() {
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          vec3 vn = normalize(normalMatrix * normal);
+          vec4 p = vec4(position, 1.0);
+          vec3 n = normal;
+          #ifdef USE_INSTANCING
+            p = instanceMatrix * p;
+            n = mat3(instanceMatrix) * n;
+          #endif
+          vec4 mv = modelViewMatrix * p;
+          vec3 vn = normalize(normalMatrix * n);
           float d = -mv.z;
           mv.xyz += vn * thickness * clamp(d * 0.3, 0.7, 3.0);
           gl_Position = projectionMatrix * mv;
@@ -80,7 +86,7 @@ export function outlineMat(thickness: number): THREE.ShaderMaterial {
 const outlineGeos = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 
 // 모서리에서 외곽선이 갈라지지 않도록 정점을 합쳐 부드러운 법선을 만든다
-function outlineGeo(g: THREE.BufferGeometry): THREE.BufferGeometry {
+export function outlineGeo(g: THREE.BufferGeometry): THREE.BufferGeometry {
   let o = outlineGeos.get(g);
   if (!o) {
     const c = new THREE.BufferGeometry();
@@ -99,6 +105,29 @@ export function addOutline(mesh: THREE.Mesh, thickness = 0.022): THREE.Mesh {
   o.receiveShadow = false;
   mesh.add(o);
   return o;
+}
+
+// 같은 모양 여러 개를 한 번에 그린다(벽 조각 등). 외곽선도 같은 인스턴스 행렬을 쓴다
+export function toonInstanced(
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  count: number,
+  opts: { outline?: number | false; cast?: boolean; receive?: boolean } = {},
+): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  mesh.castShadow = opts.cast ?? true;
+  mesh.receiveShadow = opts.receive ?? true;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  if (opts.outline !== false) {
+    const o = new THREE.InstancedMesh(outlineGeo(geo), outlineMat(opts.outline ?? 0.022), count);
+    o.instanceMatrix = mesh.instanceMatrix; // 행렬 버퍼를 같이 쓴다
+    o.frustumCulled = false;
+    o.castShadow = false;
+    o.receiveShadow = false;
+    mesh.add(o);
+  }
+  return mesh;
 }
 
 export function toonMesh(
