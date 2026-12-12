@@ -20,7 +20,8 @@ const _eye = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _left = new THREE.Vector3();
 const _to = new THREE.Vector3();
-const _p = new THREE.Vector3();
+const _aim = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+const DOWN_REACH = 0.7; // 쓰러진 몸에 더 닿는 거리
 
 export interface SlapDeps {
   input: Input;
@@ -65,7 +66,7 @@ export class SlapSystem {
     const s = tuning.slap;
     this.sinceSwing += dt;
 
-    if (this.held && this.held.state !== 'grabbed') this.held = null;
+    if (this.held && !this.held.isHeld) this.held = null;
     // 버둥대던 적이 결국 빠져나간다 (차지 싸대기가 날아가는 중이면 그게 먼저)
     if (this.held && this.held.escapeReady && !this.pending) this.escape();
     this.d.hands.struggle = this.held?.struggle ?? 0;
@@ -133,16 +134,17 @@ export class SlapSystem {
     this.d.player.left(_left);
   }
 
-  // 시야 원뿔 안에서 가장 잘 맞는 서 있는 허수아비
+  // 시야 원뿔 안에서 가장 잘 맞는 허수아비. 쓰러진 몸은 바닥에 있어 눈에서 멀다 → 손이 조금 더 닿게
   private findDummy(reach: number, filter: (d: Dummy) => boolean): Dummy | null {
     let best: Dummy | null = null;
     let bestScore = -Infinity;
     for (const dm of this.d.dummies) {
       if (!filter(dm)) continue;
-      for (const pt of [dm.headWorld(_p), dm.center]) {
+      const extra = dm.limp ? DOWN_REACH : 0;
+      for (const pt of dm.aimPoints(_aim)) {
         _to.copy(pt).sub(_eye);
         const dist = _to.length();
-        if (dist > reach + 0.3 * dm.k) continue;
+        if (dist > reach + extra + 0.3 * dm.k) continue;
         const dot = _to.normalize().dot(_fwd);
         if (dot < 0.72) continue;
         const score = dot * 2 - dist * 0.3;
@@ -159,7 +161,17 @@ export class SlapSystem {
     const s = tuning.slap;
     this.aim();
     const swingDir = _left.clone().multiplyScalar(this.swingBack ? -1 : 1);
-    const dm = this.findDummy(s.reach, (x) => x.standing);
+    const dm = this.findDummy(s.reach, (x) => x.standing || x.state === 'ragdoll');
+    if (dm && dm.state === 'ragdoll') {
+      // 쓰러진 몸: 시선이 닿은 부위에 자국을 남기고 그 부위를 친다
+      const strength = 0.3;
+      const at = this.strike(dm, strength, this.swingBack ? -1 : 1, DOWN_REACH);
+      const imp = _fwd.clone().addScaledVector(swingDir, 0.6).normalize();
+      dm.hitPart(at.part, imp.clone().multiplyScalar(60).setY(25), now);
+      this.d.impact.hit({ strength, point: at.point, dir: imp, kind: 'slap', gore: at.head, mouth: at.mouth, dust: !at.head });
+      this.d.onHit(0.25);
+      return;
+    }
     if (dm) {
       const strength = s.quickStrength * (this.swingBack ? 1.1 : 1);
       const at = this.strike(dm, strength, this.swingBack ? -1 : 1);
@@ -170,7 +182,7 @@ export class SlapSystem {
       this.d.onHit(strength);
       return;
     }
-    // 쓰러진 허수아비나 사물
+    // 사물
     const ball = new RAPIER.Ball(0.5);
     const at = _eye.clone().addScaledVector(_fwd, 1.15);
     let done = false;
@@ -178,20 +190,7 @@ export class SlapSystem {
       const o = this.d.phys.ownerOf(col.handle);
       if (!o) return true;
       const imp = _fwd.clone().addScaledVector(swingDir, 0.6).normalize();
-      if (o.kind === 'ragdoll') {
-        const dm = this.d.dummies[o.id];
-        const pt = col.translation();
-        const point = new THREE.Vector3(pt.x, pt.y, pt.z);
-        // 쓰러진 몸에도 맞은 자리에 자국
-        const hit = dm.locate(_eye, _to.copy(point).sub(_eye).normalize(), 4);
-        if (hit) {
-          if (tuning.fx.decals) dm.mark(hit, 0.3, this.swingBack ? -1 : 1, this.swingBack ? -1 : 1);
-          point.copy(hit.world);
-        }
-        dm.hitPart(o.part, imp.multiplyScalar(60).setY(25), now);
-        this.d.impact.hit({ strength: 0.3, point, dir: imp, kind: 'slap', gore: false, dust: true });
-        done = true;
-      } else if (o.kind === 'prop') {
+      if (o.kind === 'prop') {
         const prop = this.d.props.get(o.id);
         prop.push(imp.multiplyScalar(30).setY(8));
         this.d.impact.hit({ strength: 0.2, point: prop.position, dir: imp, kind: 'slap', gore: false });
@@ -203,29 +202,38 @@ export class SlapSystem {
   }
 
   // 시선이 닿은 부위에 자국을 남기고, 맞은 자리를 돌려준다. mirror: 1 = 손바닥, -1 = 손등
-  private strike(dm: Dummy, strength: number, mirror: number): { point: THREE.Vector3; head: boolean; mouth?: THREE.Vector3 } {
-    const reach = tuning.slap.reach + 1.5;
+  private strike(dm: Dummy, strength: number, mirror: number, extraReach = 0): { point: THREE.Vector3; head: boolean; part: number; mouth?: THREE.Vector3 } {
+    const reach = tuning.slap.reach + 1.5 + extraReach;
     let hit = dm.locate(_eye, _fwd, reach);
     if (!hit) {
       // 시선이 몸을 살짝 비껴가면(조준 원뿔 안), 시선에 더 가까운 쪽(머리·몸통)을 향해 다시 찾는다
       const toHead = dm.headWorld(new THREE.Vector3()).sub(_eye).normalize();
-      const toBody = dm.center.clone().sub(_eye).normalize();
+      const toBody = dm.torsoWorld(new THREE.Vector3()).sub(_eye).normalize();
       const [a, b] = toHead.dot(_fwd) >= toBody.dot(_fwd) ? [toHead, toBody] : [toBody, toHead];
       hit = dm.locate(_eye, a, reach) ?? dm.locate(_eye, b, reach);
     }
-    if (!hit) return { point: dm.headWorld(new THREE.Vector3()), head: true, mouth: dm.mouthWorld(new THREE.Vector3()) };
+    if (!hit) return { point: dm.headWorld(new THREE.Vector3()), head: true, part: HEAD_PART, mouth: dm.mouthWorld(new THREE.Vector3()) };
     if (tuning.fx.decals) dm.mark(hit, strength, mirror, mirror);
     const head = hit.part === HEAD_PART;
-    return { point: hit.world, head, mouth: head ? dm.mouthWorld(new THREE.Vector3()) : undefined };
+    return { point: hit.world, head, part: hit.part, mouth: head ? dm.mouthWorld(new THREE.Vector3()) : undefined };
   }
 
   // ── 왼손 잡기 ─────────────────────────────
   private tryGrab() {
     this.aim();
-    const dm = this.findDummy(tuning.slap.grabReach, (x) => x.standing);
+    const dm = this.findDummy(tuning.slap.grabReach, (x) => x.standing || x.state === 'ragdoll');
     if (!dm) {
       this.d.hands.grabMiss();
       this.d.sfx.whoosh(0.15);
+      return;
+    }
+    if (dm.state === 'ragdoll') {
+      // 쓰러져 기절한 몸: 멱살을 잡아 축 늘어진 채로 들어 올린다
+      this.held = dm;
+      dm.grabLimp();
+      this.positionHeld();
+      this.d.hands.grab();
+      this.d.sfx.grab();
       return;
     }
     if (dm.canGrab) {
@@ -368,6 +376,8 @@ export class SlapSystem {
     this.d.onHit(strength);
 
     if (!launch) {
+      // 축 늘어진 몸은 맞은 부위가 휙 꺾여 출렁인다
+      if (dm.state === 'carried') dm.hitPart(at.part, swingDir.clone().multiplyScalar(25 + strength * 45).addScaledVector(_fwd, 8), 0);
       dm.heldHit(); // 1단은 계속 잡고 있다. 맞을수록 덜 버둥대고 오래 잡혀 있다
       return;
     }

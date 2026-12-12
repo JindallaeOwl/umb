@@ -8,7 +8,8 @@ import { tuning } from '../debug/tuning';
 import { clamp, damp, rand } from '../core/pool';
 import { ARENA_HALF } from '../world/arena';
 
-export type DummyState = 'idle' | 'stunned' | 'grabbed' | 'flying' | 'ragdoll' | 'recovering';
+// carried: 쓰러져 기절한 채 멱살 잡혀 축 늘어진 상태(래그돌, 몸통만 손에 고정)
+export type DummyState = 'idle' | 'stunned' | 'grabbed' | 'carried' | 'flying' | 'ragdoll' | 'recovering';
 
 export interface DummyType {
   scale: number;
@@ -77,6 +78,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 const _o = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _p = new THREE.Vector3();
+const _q2 = new THREE.Quaternion();
+const _q3 = new THREE.Quaternion();
+const _X = new THREE.Vector3(1, 0, 0);
 
 export const HEAD_PART = 2;
 
@@ -126,6 +130,8 @@ export class Dummy {
   private face: Face;
   private stars: THREE.Group;
   private holdTarget = new THREE.Vector3();
+  private carryP = new THREE.Vector3(); // 축 늘어져 잡혔을 때 몸통 위치(손을 부드럽게 따라간다)
+  private carryQ = new THREE.Quaternion();
   readonly preVel = new THREE.Vector3();
   private spawnPop = -1; // 제자리에 '뿅' 다시 설 때 크기 튀기는 시간 (<0 이면 끝)
   /** 사라지거나(appear=false) 다시 나타날 때(appear=true) — 먼지·소리용 */
@@ -209,7 +215,8 @@ export class Dummy {
       const parentC = new THREE.Vector3(...pd.pivot).add(new THREE.Vector3(...pd.offset));
       const a1 = anchorW.clone().sub(parentC).multiplyScalar(k);
       const a2 = anchorW.clone().sub(childC).multiplyScalar(k);
-      w.createImpulseJoint(RAPIER.JointData.spherical(a1, a2), this.parts[def.parent].body, this.parts[i].body, true);
+      const j = w.createImpulseJoint(RAPIER.JointData.spherical(a1, a2), this.parts[def.parent].body, this.parts[i].body, true);
+      j.setContactsEnabled(false); // 이웃 부위는 관절에서 겹쳐 있다: 서로 밀어내며 떨지 않게
     });
 
     // 외형: 이음새 없는 몸 하나 + 외곽선, 7개 뼈에 스킨
@@ -260,6 +267,35 @@ export class Dummy {
   // 얼굴(머리) 위치: 래그돌 중이면 머리 강체 위치
   headWorld(out: THREE.Vector3) {
     return this.parts[HEAD].mesh.getWorldPosition(out);
+  }
+
+  /** 손에 잡혀 있는 중(멀쩡히 잡힘 또는 기절해 축 늘어짐) */
+  get isHeld() {
+    return this.state === 'grabbed' || this.state === 'carried';
+  }
+
+  /** 래그돌로 누워 있거나 축 늘어져 잡힌 중 */
+  get limp() {
+    return this.state === 'ragdoll' || this.state === 'carried';
+  }
+
+  // 조준용 점: 서 있으면 머리·몸 중심, 쓰러져 있으면 머리·몸통·골반 강체 위치
+  aimPoints(out: THREE.Vector3[]): THREE.Vector3[] {
+    if (this.limp) {
+      out[0].copy(this.parts[HEAD].currP);
+      out[1].copy(this.parts[TORSO].currP);
+      out[2].copy(this.parts[PELVIS].currP);
+      return out;
+    }
+    this.headWorld(out[0]);
+    out[1].copy(this.center);
+    out[2].copy(out[1]);
+    return out;
+  }
+
+  // 몸통 위치(어떤 상태든 보이는 몸 기준)
+  torsoWorld(out: THREE.Vector3) {
+    return this.parts[TORSO].mesh.getWorldPosition(out);
   }
 
   get canGrab() {
@@ -413,6 +449,41 @@ export class Dummy {
     this.collider.setCollisionGroups(GROUPS.dummyHeld);
   }
 
+  // 쓰러진 채로 멱살 잡힘: 몸통만 손에 고정하고 나머지는 래그돌 그대로 축 늘어진다
+  grabLimp() {
+    if (this.state !== 'ragdoll') return;
+    this.setState('carried');
+    this.stars.visible = true; // 기절
+    const torso = this.parts[TORSO].body;
+    torso.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+    const t = torso.translation();
+    this.carryP.set(t.x, t.y, t.z);
+    const r = torso.rotation();
+    this.carryQ.set(r.x, r.y, r.z, r.w);
+  }
+
+  // 축 늘어진 상태에서 벗어나 다시 캡슐 하나로(날아가기 직전)
+  private fromCarried() {
+    const torso = this.parts[TORSO].body;
+    torso.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    const t = torso.translation();
+    for (const p of this.parts) {
+      p.body.setEnabled(false);
+      p.mesh.matrixAutoUpdate = true;
+    }
+    this.capsule.setEnabled(true);
+    this.capsule.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    this.capsule.setTranslation({ x: t.x, y: Math.max(t.y - 0.25 * this.k, CENTER_Y * this.k), z: t.z }, true);
+    this.capsule.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.collider.setCollisionGroups(GROUPS.dummy);
+    this.resetPose();
+    this.syncCapsule(true);
+    this.root.position.copy(this.currC);
+    this.visualQ.setFromAxisAngle(UP, this.yaw);
+    this.root.quaternion.copy(this.visualQ);
+    this.state = 'idle';
+  }
+
   hold(target: THREE.Vector3, faceYaw: number) {
     this.holdTarget.copy(target);
     this.yaw = faceYaw;
@@ -452,6 +523,7 @@ export class Dummy {
   // 날려 보내기
   launch(vel: THREE.Vector3) {
     if (this.state === 'grabbed') this.release();
+    if (this.state === 'carried') this.fromCarried();
     if (this.state === 'ragdoll' || this.state === 'recovering') return;
     this.stars.visible = false;
     this.stun = 0;
@@ -496,8 +568,10 @@ export class Dummy {
 
   // 래그돌 부위 하나를 때림 (바닥에 쓰러진 허수아비 저글링)
   hitPart(part: number, impulse: THREE.Vector3, now: number) {
-    if (this.state !== 'ragdoll') return;
-    const b = this.parts[part].body;
+    if (!this.limp) return;
+    this.sinceHit = 0;
+    // 잡힌 몸통은 손에 고정돼 있으니 대신 머리가 휙 돌아간다
+    const b = this.parts[this.state === 'carried' && part === TORSO ? HEAD : part].body;
     b.applyImpulse(impulse, true);
     this.ragdollStart = Math.max(this.ragdollStart, now - tuning.dummy.ragdollTime * 0.5);
   }
@@ -547,6 +621,7 @@ export class Dummy {
 
   reset() {
     if (this.state === 'grabbed') this.release();
+    this.parts[TORSO].body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
     for (const p of this.parts) {
       p.body.setEnabled(false);
       p.mesh.matrixAutoUpdate = true;
@@ -580,6 +655,31 @@ export class Dummy {
   // ── 고정 스텝 ──────────────────────────────
   preStep() {
     if (this.state === 'grabbed') this.capsule.setNextKinematicTranslation(this.holdTarget);
+    if (this.state === 'carried') {
+      // 몸통을 손 앞으로 끌어올린다. 바로 옮기지 않고 빠르게 따라가게 해서 팔다리·머리가 출렁이며 딸려 온다
+      const k = this.k;
+      _v.copy(this.holdTarget);
+      _v.y += 0.25 * k;
+      this.carryP.lerp(_v, 1 - Math.exp(-22 / 60));
+      // 플레이어를 보며 고개 숙인 듯 살짝 앞으로 구부정하게
+      _q.setFromAxisAngle(UP, this.yaw).multiply(_q2.setFromAxisAngle(_X, 0.18));
+      this.carryQ.slerp(_q, 1 - Math.exp(-14 / 60));
+      const torso = this.parts[TORSO].body;
+      torso.setNextKinematicTranslation(this.carryP);
+      torso.setNextKinematicRotation(this.carryQ);
+      // 머리: 관절에 각도 제한이 없어 그냥 두면 목이 부러진 듯 아래로 대롱대롱 매달린다.
+      // 앞으로 푹 숙인 정도까지만 처지게 약한 스프링으로 받친다(맞으면 휙 돌아갔다 돌아온다)
+      const head = this.parts[HEAD].body;
+      const hr = head.rotation();
+      _q2.set(hr.x, hr.y, hr.z, hr.w);
+      _q.copy(this.carryQ).multiply(_q3.setFromAxisAngle(_X, 0.7)).multiply(_q2.invert()); // 지금 → 목표 회전
+      if (_q.w < 0) _q.set(-_q.x, -_q.y, -_q.z, -_q.w);
+      const ang = 2 * Math.acos(Math.min(1, _q.w));
+      const sn = Math.sqrt(Math.max(1e-8, 1 - _q.w * _q.w));
+      const w = head.angvel();
+      const kS = 9, kD = 0.25; // 스프링 세기(초당), 남기는 원래 회전 비율
+      head.setAngvel({ x: w.x * kD + (_q.x / sn) * ang * kS, y: w.y * kD + (_q.y / sn) * ang * kS, z: w.z * kD + (_q.z / sn) * ang * kS }, true);
+    }
     if (this.state === 'flying') {
       const v = this.capsule.linvel();
       this.preVel.set(v.x, v.y, v.z);
@@ -649,7 +749,7 @@ export class Dummy {
         break;
     }
 
-    if (this.state === 'ragdoll') {
+    if (this.limp) {
       for (const p of this.parts) {
         p.prevP.copy(p.currP);
         p.prevQ.copy(p.currQ);
@@ -674,7 +774,7 @@ export class Dummy {
     this.face.set(this.expression());
     this.face.update(dt);
 
-    if (this.state === 'ragdoll') {
+    if (this.limp) {
       for (const p of this.parts) {
         _v.lerpVectors(p.prevP, p.currP, alpha);
         _q.slerpQuaternions(p.prevQ, p.currQ, alpha);
@@ -775,8 +875,9 @@ export class Dummy {
   // 상태 → 표정 (글자 대신 얼굴로 알린다)
   private expression(): Expr {
     const s = this.state;
-    if (s === 'flying' || s === 'ragdoll') return 'fly';
+    if (s === 'flying') return 'fly';
     if (this.sinceHit < 0.3) return 'hit';
+    if (s === 'ragdoll' || s === 'carried') return 'fly';
     if (s === 'stunned' || (s === 'grabbed' && this.dazedGrab)) return 'stun';
     if (s === 'grabbed') return 'grab';
     return 'idle';

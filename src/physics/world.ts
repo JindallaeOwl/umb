@@ -19,7 +19,8 @@ export const GROUPS = {
   player: groups(G.PLAYER, G.STATIC | G.DUMMY | G.PROP),
   dummy: groups(G.DUMMY, G.STATIC | G.DUMMY | G.PLAYER | G.PROP | G.RAGDOLL),
   dummyHeld: groups(G.DUMMY, G.STATIC | G.PROP | G.RAGDOLL),
-  ragdoll: groups(G.RAGDOLL, G.STATIC | G.PROP | G.DEBRIS | G.DUMMY),
+  // 래그돌끼리도 부딪힌다(팔이 몸통을 뚫지 않게). 관절로 바로 이어진 부위끼리는 관절에서 접촉을 끈다
+  ragdoll: groups(G.RAGDOLL, G.STATIC | G.PROP | G.DEBRIS | G.DUMMY | G.RAGDOLL),
   prop: groups(G.PROP, G.STATIC | G.PLAYER | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS),
   debris: groups(G.DEBRIS, G.STATIC | G.PROP | G.RAGDOLL | G.DEBRIS),
 };
