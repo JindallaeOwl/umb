@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
-import { bodyGeometry, bodyDist, partDist, skinnedOutlineMat, Face, HEAD_R, HEAD_C, REST_ARM, REST_LEG, SHOULDER, HIP, ARM_LEN, LEG_LEN, type Expr } from './dummyModel';
-import { toonMat, toonInstanced } from '../render/toon';
+import { bodyShape, headExtras, skinnedOutlineMat, Face, GOBLIN, HUMAN, ORC, type BodyShape, type Species, type Expr } from './dummyModel';
+import { toonMat, toonInstanced, toonVertexMat, addOutline } from '../render/toon';
 import { puffyStar } from '../render/shapes';
 import { BodyMarks } from './bodyMarks';
+import { patchOutfit } from './outfit';
 import { tuning } from '../debug/tuning';
 import { clamp, damp, rand } from '../core/pool';
 import { ARENA_HALF } from '../world/arena';
@@ -12,17 +13,18 @@ import { ARENA_HALF } from '../world/arena';
 export type DummyState = 'idle' | 'stunned' | 'grabbed' | 'carried' | 'flying' | 'ragdoll' | 'recovering';
 
 export interface DummyType {
+  species: Species; // 몸 모양·색(종족마다 치수가 다르다)
   scale: number;
-  color: number;
   mass: number;
   stunMax: number;
   launchMul: number;
 }
 
+// 연습용 몬스터 봉제 인형 3종
 export const DUMMY_TYPES = {
-  normal: { scale: 1, color: 0xe9dcc0, mass: 70, stunMax: 3, launchMul: 1 },
-  big: { scale: 1.25, color: 0xc9a47a, mass: 120, stunMax: 5, launchMul: 0.65 },
-  light: { scale: 0.85, color: 0xf3c7a0, mass: 45, stunMax: 2, launchMul: 1.35 },
+  human: { species: HUMAN, scale: 1, mass: 70, stunMax: 3, launchMul: 1 },
+  orc: { species: ORC, scale: 1, mass: 120, stunMax: 5, launchMul: 0.65 },
+  goblin: { species: GOBLIN, scale: 1, mass: 45, stunMax: 2, launchMul: 1.35 },
 } satisfies Record<string, DummyType>;
 
 interface PartDef {
@@ -42,18 +44,29 @@ const ARM_R = 4;
 const LEG_L = 5;
 const LEG_R = 6;
 
-// 허수아비는 +z 방향을 바라본다. 충돌 모양은 외형(dummyModel.ts)을 대충 감싼다
-const PARTS: PartDef[] = [
-  { shape: 'box', size: [0.34, 0.24, 0.25], pivot: [0, 0.92, 0], offset: [0, 0, 0], parent: -1 },
-  { shape: 'box', size: [0.4, 0.44, 0.28], pivot: [0, 1.0, 0], offset: [0, 0.2, 0], parent: PELVIS },
-  { shape: 'box', size: [0.4, 0.4, 0.4], pivot: [0, 1.48, 0], offset: [0, HEAD_C[1] - 1.48, 0], parent: TORSO },
-  { shape: 'capsule', size: [0.07, ARM_LEN / 2 - 0.05], pivot: [SHOULDER[0], SHOULDER[1], 0], offset: [0, -ARM_LEN / 2, 0], parent: TORSO, rest: REST_ARM },
-  { shape: 'capsule', size: [0.07, ARM_LEN / 2 - 0.05], pivot: [-SHOULDER[0], SHOULDER[1], 0], offset: [0, -ARM_LEN / 2, 0], parent: TORSO, rest: -REST_ARM },
-  { shape: 'capsule', size: [0.09, LEG_LEN / 2 - 0.08], pivot: [HIP[0], HIP[1], 0], offset: [0, -LEG_LEN / 2, 0], parent: PELVIS, rest: REST_LEG },
-  { shape: 'capsule', size: [0.09, LEG_LEN / 2 - 0.08], pivot: [-HIP[0], HIP[1], 0], offset: [0, -LEG_LEN / 2, 0], parent: PELVIS, rest: -REST_LEG },
-];
-
-const CENTER_Y = 0.95; // 캡슐 중심 높이(발 기준)
+// 허수아비는 +z 방향을 바라본다. 충돌 모양은 외형(dummyModel.ts)을 대충 감싼다(종족 치수에서 뽑는다)
+function buildParts(sp: Species): PartDef[] {
+  const T = sp.torso;
+  const pelvisY = sp.hip[1] + 0.02;
+  const torsoY = sp.hip[1] + 0.1;
+  const torsoH = sp.shoulder[1] + 0.04 - torsoY;
+  const headY = sp.shoulder[1] + 0.08;
+  const D = 2 * sp.headR;
+  const DH = 2 * Math.max(sp.headR, sp.chin ? sp.chin.drop + sp.chin.r * 0.8 : 0); // 턱이 길면 위아래로 늘린다(뼈는 머리 중심에 둔다)
+  const armHalf = Math.max(0.02, sp.armLen / 2 - 0.05);
+  const legHalf = Math.max(0.02, sp.legLen / 2 - sp.legR[0]);
+  const legR = sp.legR[0] + 0.005;
+  return [
+    // 골반: 배가 크면 배를 감싸게 키우고 배 중심으로 올린다
+    { shape: 'box', size: [2 * Math.max(sp.hip[0] + sp.legR[0], sp.pelvisR * 0.9), Math.max(0.24, sp.pelvisR), 2 * sp.pelvisR * T.flat + 0.03], pivot: [0, pelvisY, 0], offset: [0, Math.max(0, sp.pelvisC[1] - pelvisY), 0], parent: -1 },
+    { shape: 'box', size: [2 * (T.r1 + 0.01), torsoH, 2 * T.r1 * T.flat], pivot: [0, torsoY, 0], offset: [0, torsoH / 2, 0], parent: PELVIS },
+    { shape: 'box', size: [D * (sp.headScale?.[0] ?? 1), DH, D], pivot: [0, headY, 0], offset: [0, sp.headC[1] - headY, 0], parent: TORSO },
+    { shape: 'capsule', size: [sp.armR[0] - 0.005, armHalf], pivot: [sp.shoulder[0], sp.shoulder[1], 0], offset: [0, -sp.armLen / 2, 0], parent: TORSO, rest: sp.restArm },
+    { shape: 'capsule', size: [sp.armR[0] - 0.005, armHalf], pivot: [-sp.shoulder[0], sp.shoulder[1], 0], offset: [0, -sp.armLen / 2, 0], parent: TORSO, rest: -sp.restArm },
+    { shape: 'capsule', size: [legR, legHalf], pivot: [sp.hip[0], sp.hip[1], 0], offset: [0, -sp.legLen / 2, 0], parent: PELVIS, rest: sp.restLeg },
+    { shape: 'capsule', size: [legR, legHalf], pivot: [-sp.hip[0], sp.hip[1], 0], offset: [0, -sp.legLen / 2, 0], parent: PELVIS, rest: -sp.restLeg },
+  ];
+}
 
 interface Part {
   def: PartDef;
@@ -87,7 +100,6 @@ const _fp = new THREE.Vector3();
 const _fq = new THREE.Quaternion();
 const _sc = new THREE.Vector3();
 const _e = new THREE.Euler();
-const IDLE_ARM = 0.12; // 평소 팔 벌림(라디안)
 
 const smooth = (x: number) => x * x * (3 - 2 * x);
 // 열쇠 값 [시각, 값] 사이를 부드럽게(끝에서 멈칫하지 않는 코사인) 잇는다
@@ -125,6 +137,15 @@ export class Dummy {
   readonly collider: RAPIER.Collider;
   readonly parts: Part[] = [];
   readonly k: number;
+  readonly sp: Species;
+  private shape: BodyShape;
+  // 종족 치수(크기 반영, 발 기준): 캡슐 반지름·원통 반높이·중심 높이, 중심에서 멱살·머리 꼭대기까지
+  readonly capR: number;
+  readonly capHalf: number;
+  readonly centerY: number;
+  readonly collarDrop: number;
+  readonly topY: number;
+  private torsoUp: number; // 캡슐 중심에서 몸통 뼈까지 높이
   state: DummyState = 'idle';
   stun = 0;
   ragdollStart = 0;
@@ -167,18 +188,22 @@ export class Dummy {
   private starFling = -1; // 고개 털어 별이 튕겨 나가는 중인 시간 (<0 이면 아님)
   private starP = new Float32Array(9); // 별 3개 위치(머리 기준)
   private starV = new Float32Array(9);
+  private eyeX = 0; // 눈동자 방향(-1~1)
+  private eyeY = 0;
+  /** 눈으로 따라볼 대상(플레이어 눈 위치). game.ts가 매 프레임 넣어 준다 */
+  viewer?: THREE.Vector3;
   private shakeT = -1; // 정신 차리며 고개 터는 시간 (<0 이면 아님)
   private holdTarget = new THREE.Vector3();
   // 일어나기: 누운 틀·선 틀과 틀 기준 부위 자세
   private gu = {
     lieP: new THREE.Vector3(),
     lieQ: new THREE.Quaternion(),
-    lieLP: PARTS.map(() => new THREE.Vector3()),
-    lieLQ: PARTS.map(() => new THREE.Quaternion()),
-    spreadP: PARTS.map(() => new THREE.Vector3()),
-    spreadQ: PARTS.map(() => new THREE.Quaternion()),
-    standP: PARTS.map(() => new THREE.Vector3()),
-    standQ: PARTS.map(() => new THREE.Quaternion()),
+    lieLP: [0, 1, 2, 3, 4, 5, 6].map(() => new THREE.Vector3()),
+    lieLQ: [0, 1, 2, 3, 4, 5, 6].map(() => new THREE.Quaternion()),
+    spreadP: [0, 1, 2, 3, 4, 5, 6].map(() => new THREE.Vector3()),
+    spreadQ: [0, 1, 2, 3, 4, 5, 6].map(() => new THREE.Quaternion()),
+    standP: [0, 1, 2, 3, 4, 5, 6].map(() => new THREE.Vector3()),
+    standQ: [0, 1, 2, 3, 4, 5, 6].map(() => new THREE.Quaternion()),
     t: 0, // 렌더 시간 기준 진행(고정 스텝 단위로 끊기지 않게)
     popped: false,
     landed: false,
@@ -201,17 +226,26 @@ export class Dummy {
     private home: THREE.Vector3,
   ) {
     const k = (this.k = type.scale);
+    const sp = (this.sp = type.species);
+    this.shape = bodyShape(sp);
+    const PARTS = buildParts(sp);
+    this.capR = sp.capR * k;
+    this.capHalf = sp.capHalf * k;
+    this.centerY = sp.centerY * k;
+    this.collarDrop = (sp.collarY - sp.centerY) * k;
+    this.topY = (sp.headC[1] + sp.headR - sp.centerY) * k;
+    this.torsoUp = (PARTS[TORSO].pivot[1] + PARTS[TORSO].offset[1] - sp.centerY) * k;
     const w = (this.world = phys.world);
 
     this.capsule = w.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
-        .setTranslation(home.x, CENTER_Y * k, home.z)
+        .setTranslation(home.x, this.centerY, home.z)
         .lockRotations()
         .setLinearDamping(5)
         .setCcdEnabled(true),
     );
     this.collider = w.createCollider(
-      RAPIER.ColliderDesc.capsule(0.65 * k, 0.3 * k)
+      RAPIER.ColliderDesc.capsule(this.capHalf, this.capR)
         .setMass(type.mass)
         .setFriction(0.4)
         .setRestitution(0.3)
@@ -222,7 +256,7 @@ export class Dummy {
     phys.own(this.collider, { kind: 'dummy', id });
 
     // 모양: 관절 계층으로 쌓는다
-    this.bodyOffset.position.y = -CENTER_Y * k;
+    this.bodyOffset.position.y = -this.centerY;
     this.root.add(this.bodyOffset);
     scene.add(this.root);
 
@@ -277,10 +311,11 @@ export class Dummy {
     // 외형: 이음새 없는 몸 하나 + 외곽선, 7개 뼈에 스킨
     this.root.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(this.parts.map((p) => p.mesh));
-    const geo = bodyGeometry().clone();
+    const geo = this.shape.geometry().clone();
     geo.scale(k, k, k);
-    const bodyMat = toonMat(type.color).clone();
+    const bodyMat = toonMat(sp.color).clone();
     this.marks.patchBody(bodyMat);
+    patchOutfit(bodyMat, sp, k);
     const body = new THREE.SkinnedMesh(geo, bodyMat);
     const outline = new THREE.SkinnedMesh(geo, skinnedOutlineMat((sh) => this.marks.patchOutlineVertex(sh)));
     this.body = body;
@@ -291,8 +326,17 @@ export class Dummy {
     }
     body.castShadow = true;
 
-    this.face = new Face(k);
+    this.face = new Face(sp.headR * k, (sp.headR / 0.2) * k, sp.face, (d) => this.shape.headRadius(d) * k);
     this.parts[HEAD].mesh.add(this.face.group);
+    // 머리에 꿰매 붙인 조각(귀·코·엄니)
+    const ex = headExtras(sp);
+    if (ex) {
+      ex.scale(k, k, k);
+      const m = new THREE.Mesh(ex, toonVertexMat());
+      m.castShadow = true;
+      addOutline(m, 0.012 * k);
+      this.parts[HEAD].mesh.add(m);
+    }
     this.stars = this.buildStars();
     this.parts[HEAD].mesh.add(this.stars);
 
@@ -302,7 +346,7 @@ export class Dummy {
 
   // 머리 위 별 3개를 인스턴스 한 메시로(드로우콜 절약). 위치·회전은 매 프레임 animStars에서
   private buildStars() {
-    const m = toonInstanced(puffyStar(0.07 * this.k), toonMat(0xffe14d), 3, { outline: 0.012, cast: false, receive: false });
+    const m = toonInstanced(puffyStar(0.07 * (this.sp.headR / 0.2) * this.k), toonMat(0xffe14d), 3, { outline: 0.012, cast: false, receive: false });
     m.visible = false;
     return m;
   }
@@ -355,7 +399,7 @@ export class Dummy {
       // 기울어진 궤도를 돈다. 기울기는 천천히 흔들리고, 별마다 따로 출렁인다
       const th = t * 4.2;
       const tx = 0.32 + Math.sin(t * 1.3) * 0.12, tz = Math.sin(t * 0.9) * 0.18;
-      const R = 0.27 * k, base = (HEAD_R + 0.1) * k;
+      const R = this.sp.headR * 1.35 * k, base = (this.sp.headR + 0.1) * k;
       for (let i = 0; i < 3; i++) {
         const a = th + (i * Math.PI * 2) / 3;
         const x = Math.cos(a) * R, z = Math.sin(a) * R;
@@ -421,7 +465,7 @@ export class Dummy {
 
   /** 잡혀 있을 때 벽 쓸기용 모양(캡슐과 같은 크기) */
   get holdShape() {
-    return (this._holdShape ??= new RAPIER.Capsule(0.65 * this.k, 0.3 * this.k));
+    return (this._holdShape ??= new RAPIER.Capsule(this.capHalf, this.capR));
   }
   private _holdShape?: RAPIER.Capsule;
 
@@ -489,7 +533,7 @@ export class Dummy {
       let hit = false;
       for (let it = 0; it < 80 && t < tMax; it++) {
         _p.copy(_o).addScaledVector(_d, t);
-        const dist = bodyDist(_p.x / k, _p.y / k, _p.z / k) * k;
+        const dist = this.shape.bodyDist(_p.x / k, _p.y / k, _p.z / k) * k;
         if (dist < 0.0015 * k) {
           hit = true;
           break;
@@ -500,7 +544,7 @@ export class Dummy {
       // 그 자리가 실제로 이 뼈에 붙은 부위일 때만
       let near = 0, nd = Infinity;
       for (let j = 0; j < 7; j++) {
-        const dj = partDist(j, _p.x / k, _p.y / k, _p.z / k);
+        const dj = this.shape.partDist(j, _p.x / k, _p.y / k, _p.z / k);
         if (dj < nd) {
           nd = dj;
           near = j;
@@ -512,9 +556,9 @@ export class Dummy {
       const e = 0.003;
       const x = _p.x / k, y = _p.y / k, z = _p.z / k;
       const n = new THREE.Vector3(
-        bodyDist(x + e, y, z) - bodyDist(x - e, y, z),
-        bodyDist(x, y + e, z) - bodyDist(x, y - e, z),
-        bodyDist(x, y, z + e) - bodyDist(x, y, z - e),
+        this.shape.bodyDist(x + e, y, z) - this.shape.bodyDist(x - e, y, z),
+        this.shape.bodyDist(x, y + e, z) - this.shape.bodyDist(x, y - e, z),
+        this.shape.bodyDist(x, y, z + e) - this.shape.bodyDist(x, y, z - e),
       ).normalize();
       // 월드 위쪽·시선 방향을 이 부위 좌표로 (손가락 방향 잡는 데 쓴다)
       const up = UP.clone().transformDirection(_m2);
@@ -541,8 +585,7 @@ export class Dummy {
 
   // 입 위치(침·이빨이 여기서 튄다)
   mouthWorld(out: THREE.Vector3) {
-    const k = this.k;
-    return out.set(0, -0.085 * k, Math.sqrt(HEAD_R * HEAD_R - 0.085 * 0.085) * k).applyMatrix4(this.parts[HEAD].mesh.matrixWorld);
+    return out.copy(this.face.mouth).applyMatrix4(this.parts[HEAD].mesh.matrixWorld);
   }
 
   addStun(amount: number) {
@@ -601,7 +644,7 @@ export class Dummy {
     }
     this.capsule.setEnabled(true);
     this.capsule.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
-    this.capsule.setTranslation({ x: t.x, y: Math.max(t.y - 0.25 * this.k, CENTER_Y * this.k), z: t.z }, true);
+    this.capsule.setTranslation({ x: t.x, y: Math.max(t.y - this.torsoUp, this.centerY), z: t.z }, true);
     this.capsule.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.collider.setCollisionGroups(GROUPS.dummy);
     this.resetPose();
@@ -719,7 +762,7 @@ export class Dummy {
   reach(n: THREE.Vector3) {
     const r = this.capsule.rotation();
     _v.set(0, 1, 0).applyQuaternion(_q.set(r.x, r.y, r.z, r.w));
-    return (0.3 + 0.65 * Math.abs(_v.dot(n))) * this.k;
+    return this.capR + this.capHalf * Math.abs(_v.dot(n));
   }
 
   // 비행 중 속도를 직접 깎는다(사물을 부술 때)
@@ -769,7 +812,7 @@ export class Dummy {
     this.onPoof?.(new THREE.Vector3(at.x, at.y, at.z), false);
     this.reset();
     this.spawnPop = 0;
-    this.onPoof?.(new THREE.Vector3(this.home.x, CENTER_Y * this.k, this.home.z), true);
+    this.onPoof?.(new THREE.Vector3(this.home.x, this.centerY, this.home.z), true);
   }
 
   private recover() {
@@ -779,7 +822,7 @@ export class Dummy {
     const cz = clamp(pelvis.z, -lim, lim);
     this.capsule.setEnabled(true);
     this.capsule.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
-    this.capsule.setTranslation({ x: cx, y: CENTER_Y * this.k + 0.02, z: cz }, true);
+    this.capsule.setTranslation({ x: cx, y: this.centerY + 0.02, z: cz }, true);
     this.capsule.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.capsule.setGravityScale(1, true);
     this.capsule.setLinearDamping(5);
@@ -851,7 +894,7 @@ export class Dummy {
     }
     this.capsule.setEnabled(true);
     this.capsule.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
-    this.capsule.setTranslation({ x: this.home.x, y: CENTER_Y * this.k, z: this.home.z }, true);
+    this.capsule.setTranslation({ x: this.home.x, y: this.centerY, z: this.home.z }, true);
     this.capsule.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
     this.capsule.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.capsule.setGravityScale(1, true);
@@ -882,9 +925,8 @@ export class Dummy {
     if (this.state === 'grabbed') this.capsule.setNextKinematicTranslation(this.holdTarget);
     if (this.state === 'carried') {
       // 몸통을 손 앞으로 끌어올린다. 바로 옮기지 않고 빠르게 따라가게 해서 팔다리·머리가 출렁이며 딸려 온다
-      const k = this.k;
       _v.copy(this.holdTarget);
-      _v.y += 0.25 * k;
+      _v.y += this.torsoUp;
       this.carryP.lerp(_v, 1 - Math.exp(-22 / 60));
       // 플레이어를 보며 고개 숙인 듯 살짝 앞으로 구부정하게
       _q.setFromAxisAngle(UP, this.yaw).multiply(_q2.setFromAxisAngle(_X, 0.18));
@@ -946,7 +988,7 @@ export class Dummy {
         const speed = Math.hypot(v.x, v.y, v.z);
         const t = this.capsule.translation();
         // 바닥을 스치듯 빠르게 날아가는 중이면 아직 래그돌로 바꾸지 않는다(벽에 꽂히는 판정을 놓치지 않게)
-        const nearGround = t.y < CENTER_Y * this.k + 0.08 && v.y <= 0.5 && Math.hypot(v.x, v.z) < 10;
+        const nearGround = t.y < this.centerY + 0.08 && v.y <= 0.5 && Math.hypot(v.x, v.z) < 10;
         if ((this.stateTime > 0.25 && speed < d.ragdollSpeed) || (this.stateTime > 0.3 && nearGround) || this.stateTime > 3.5) {
           this.toRagdoll(now);
         }
@@ -990,6 +1032,26 @@ export class Dummy {
     }
   }
 
+  // 고개는 돌리지 않고 눈동자만 플레이어를 따라간다. eyeRange(도)를 넘으면 눈이 끝에 머물고, 훨씬 넘으면(뒤쪽) 정면으로 돌아온다
+  private followEyes(dt: number) {
+    const D = tuning.dummy;
+    let tx = 0, ty = 0;
+    if (this.viewer && !this.limp) {
+      _v.copy(this.viewer);
+      this.parts[HEAD].mesh.worldToLocal(_v);
+      const yaw = Math.atan2(_v.x, _v.z), pitch = Math.atan2(_v.y, Math.hypot(_v.x, _v.z));
+      const range = (D.eyeRange * Math.PI) / 180;
+      if (Math.abs(yaw) < range + 0.6) {
+        tx = clamp(yaw / range, -1, 1) * D.eyeAmount;
+        ty = clamp(pitch / range, -1, 1) * D.eyeAmount;
+      }
+    }
+    const a = 1 - Math.exp(-D.eyeSpeed * dt);
+    this.eyeX += (tx - this.eyeX) * a;
+    this.eyeY += (ty - this.eyeY) * a;
+    this.face.look(this.eyeX, this.eyeY);
+  }
+
   // ── 렌더 ─────────────────────────────────
   render(alpha: number, dt: number) {
     this.time += dt;
@@ -1003,6 +1065,7 @@ export class Dummy {
     }
     this.face.set(this.expression());
     this.face.update(dt);
+    this.followEyes(dt);
 
     if (this.limp) {
       for (const p of this.parts) {
@@ -1049,7 +1112,7 @@ export class Dummy {
       this.spin += dt * this.flyRate;
       roll = this.spin;
       stretch = tuning.flight.bulletStretch * clamp(Math.hypot(v.x, v.y, v.z) / 25, 0, 1);
-      pose.armOut = IDLE_ARM;
+      pose.armOut = this.sp.idleArm;
       pose.legSwing = Math.sin(this.time * 45) * 0.04;
       pose.legOut = -0.03;
       pose.headPitch = -0.15;
@@ -1094,7 +1157,7 @@ export class Dummy {
         pose.armOut = 0.32;
         this.tilt += Math.sin(this.time * 2.5) * dt * 0.4;
       } else {
-        pose.armOut = IDLE_ARM + Math.sin(this.time * 1.5) * 0.02; // 곧게 내려오되 몸통에 파묻히지 않게
+        pose.armOut = this.sp.idleArm + Math.sin(this.time * 1.5) * 0.02; // 곧게 내려오되 몸통에 파묻히지 않게
       }
       this.visualQ.slerp(target, 1 - Math.exp(-14 * dt));
     }
@@ -1152,7 +1215,7 @@ export class Dummy {
     ]);
     const sxz = 1 / Math.sqrt(sy);
     // 기준점은 발 높이(누워 있을 땐 바닥): 바닥에서 위로 눌리고 늘어난다. 끊김 없이 이어지는 값
-    const pivotY = Math.max(0, _fp.y - CENTER_Y * k);
+    const pivotY = Math.max(0, _fp.y - this.centerY);
     _sm.makeTranslation(_fp.x, pivotY, _fp.z)
       .multiply(_m3.makeScale(sxz, sy, sxz))
       .multiply(_m4.makeTranslation(-_fp.x, -pivotY, -_fp.z))
@@ -1186,8 +1249,8 @@ export class Dummy {
     const P = this.parts;
     P[TORSO].pivot.rotation.set(0, 0, 0);
     P[HEAD].pivot.rotation.set(0, 0, 0);
-    P[ARM_L].pivot.rotation.set(0, 0, IDLE_ARM);
-    P[ARM_R].pivot.rotation.set(0, 0, -IDLE_ARM);
+    P[ARM_L].pivot.rotation.set(0, 0, this.sp.idleArm);
+    P[ARM_R].pivot.rotation.set(0, 0, -this.sp.idleArm);
     P[LEG_L].pivot.rotation.set(0, 0, 0.04);
     P[LEG_R].pivot.rotation.set(0, 0, -0.04);
   }

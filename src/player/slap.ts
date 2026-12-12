@@ -157,7 +157,7 @@ export class SlapSystem {
       for (const pt of dm.aimPoints(_aim)) {
         _to.copy(pt).sub(_eye);
         const dist = _to.length();
-        if (dist > reach + extra + 0.3 * dm.k) continue;
+        if (dist > reach + extra + dm.capR) continue;
         const dot = _to.normalize().dot(_fwd);
         if (dot < 0.72) continue;
         const score = dot * 2 - dist * 0.3;
@@ -368,10 +368,10 @@ export class SlapSystem {
     const p = this.d.player;
     p.eye(_eye);
     const ff = p.flatForward(new THREE.Vector3());
-    const collar = _eye.clone().addScaledVector(ff, 0.9 + 0.25 * dm.k).addScaledVector(p.left(new THREE.Vector3()), 0.05);
+    const collar = _eye.clone().addScaledVector(ff, 0.85 + dm.capR).addScaledVector(p.left(new THREE.Vector3()), 0.05);
     collar.y -= 0.05;
     const center = collar.clone();
-    center.y = Math.max(collar.y - 0.65 * dm.k, 0.95 * dm.k);
+    center.y = Math.max(collar.y - dm.collarDrop, dm.centerY);
     this.clampToWalls(center, dm.holdShape, _qId);
     dm.hold(center, p.yaw);
   }

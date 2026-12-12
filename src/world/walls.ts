@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RAPIER, GROUPS, G, groups, type Physics, type Owner } from '../physics/world';
-import { toonVertexMat } from '../render/toon';
+import { toonVertexMat, regOutline } from '../render/toon';
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
 
@@ -548,7 +548,7 @@ export class Walls {
       `,
       side: THREE.BackSide,
     });
-    const outline = new THREE.Mesh(ogeo, omat);
+    const outline = new THREE.Mesh(ogeo, regOutline(omat));
     outline.frustumCulled = false;
     outline.castShadow = false;
     outline.receiveShadow = false;

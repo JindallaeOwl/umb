@@ -20,6 +20,7 @@ import { Decals } from './fx/decals';
 import { Sfx } from './fx/audio';
 import { Impact } from './fx/impact';
 import { tuning } from './debug/tuning';
+import { setOutlines } from './render/toon';
 import { createPanel, type Stats } from './debug/panel';
 
 const _n = new THREE.Vector3();
@@ -76,9 +77,9 @@ export class Game {
     this.walls = new Walls(this.phys, scene, ARENA_HALF);
     this.props = new Props(this.phys, scene);
     this.dummies = [
-      new Dummy(0, DUMMY_TYPES.normal, this.phys, scene, new THREE.Vector3(-3, 0, 0)),
-      new Dummy(1, DUMMY_TYPES.big, this.phys, scene, new THREE.Vector3(0, 0, -2)),
-      new Dummy(2, DUMMY_TYPES.light, this.phys, scene, new THREE.Vector3(3, 0, 0)),
+      new Dummy(0, DUMMY_TYPES.human, this.phys, scene, new THREE.Vector3(-3, 0, 0)),
+      new Dummy(1, DUMMY_TYPES.orc, this.phys, scene, new THREE.Vector3(0, 0, -2)),
+      new Dummy(2, DUMMY_TYPES.goblin, this.phys, scene, new THREE.Vector3(3, 0, 0)),
     ];
     this.player = new Player(this.phys);
     this.hands = new Hands(this.gfx.handScene);
@@ -215,12 +216,11 @@ export class Game {
       if (v.y > -3) continue;
       for (const d of this.dummies) {
         if (d.state !== 'idle' && d.state !== 'stunned') continue;
-        const k = d.k;
         const ctr = d.center;
         const dx = c.currP.x - ctr.x;
         const dz = c.currP.z - ctr.z;
         const above = c.currP.y - ctr.y;
-        if (dx * dx + dz * dz > (0.3 * k + 0.45) ** 2 || above < 0.3 * k || above > 0.95 * k + 0.5) continue;
+        if (dx * dx + dz * dz > (d.capR + 0.45) ** 2 || above < d.capR || above > d.topY + 0.5) continue;
         c.bonked = true;
         const s = clamp(-v.y / 12, 0.25, 1);
         _n.set(dx, 0, dz);
@@ -425,7 +425,11 @@ export class Game {
       this.player.vel,
       this.player.yaw,
     );
-    for (const d of this.dummies) d.render(f.alpha, f.simDt);
+    setOutlines(tuning.fx.outlines);
+    for (const d of this.dummies) {
+      d.viewer = camera.position;
+      d.render(f.alpha, f.simDt);
+    }
     this.props.render(f.alpha, f.simDt);
     this.walls.render(f.alpha, f.simDt);
     this.smokeFx.update(f.simDt);

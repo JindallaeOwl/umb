@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rand } from '../core/pool';
-import { outlineGeo, toonInstanced, toonVertexMat } from '../render/toon';
+import { outlineGeo, toonInstanced, toonVertexMat, regOutline } from '../render/toon';
 
 // ── 벽꿍 자국: 입체로 파인 자국 ─────────────────────────
 // 가운데 어둡게 파인 바닥 + 둘레에 바깥으로 들려 튀어나온 깨진 돌 조각 링 + 안쪽에 꽂힌 파편.
@@ -172,7 +172,7 @@ function clippedToon(): THREE.MeshToonMaterial {
 }
 
 function clippedOutline(thickness: number): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return regOutline(new THREE.ShaderMaterial({
     uniforms: { thickness: { value: thickness }, color: { value: new THREE.Color(0x15151a) } },
     vertexShader: /* glsl */ `
       uniform float thickness;
@@ -196,7 +196,7 @@ function clippedOutline(thickness: number): THREE.ShaderMaterial {
       }
     `,
     side: THREE.BackSide,
-  });
+  }));
 }
 
 const BIG = 1e4;

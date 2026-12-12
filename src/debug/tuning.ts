@@ -61,6 +61,9 @@ export const tuning = {
     getUpHop: 0.45, // 튀어 오르는 높이(m)
     shakeTime: 0.5, // 정신 차리며 고개 터는 시간
     shakeSwings: 3.5, // 그동안 좌우로 흔드는 횟수
+    eyeRange: 55, // 눈으로 따라보는 범위(도). 넘으면 눈이 끝에 머문다
+    eyeAmount: 1, // 눈동자가 움직이는 정도
+    eyeSpeed: 10, // 따라가는 빠르기
     shakeAmp: 0.75, // 고개 돌리는 최대 각(라디안)
     maxRagdolls: 6,
     grabHoldFresh: 1.3, // 멀쩡한 적을 잡았을 때 빠져나가기까지 (초)
@@ -151,6 +154,7 @@ export const tuning = {
     swell: 0.05, // 부어오르는 높이(손 길이 배율)
   },
   fx: {
+    outlines: true, // 모든 외곽선(디버그용 끄기)
     hitstop: true,
     quickHitstop: false, // 그냥 싸대기에도 히트스톱(끄면 멱살 잡고 차지한 싸대기에만)
     chargeHitstopMul: 1.3, // 차지 싸대기 히트스톱 배율

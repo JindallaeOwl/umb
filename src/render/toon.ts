@@ -45,6 +45,20 @@ export function uniqueToonMat(color: number): THREE.MeshToonMaterial {
   return new THREE.MeshToonMaterial({ color, gradientMap });
 }
 
+// 외곽선 재질 전부: 디버그 패널에서 한꺼번에 켜고 끈다(재질을 숨기면 그 재질을 쓰는 메시는 안 그려진다)
+const allOutlines = new Set<THREE.Material>();
+let outlinesOn = true;
+export function regOutline<T extends THREE.Material>(m: T): T {
+  allOutlines.add(m);
+  m.visible = outlinesOn;
+  return m;
+}
+export function setOutlines(on: boolean) {
+  if (on === outlinesOn) return;
+  outlinesOn = on;
+  for (const m of allOutlines) m.visible = on;
+}
+
 // 외곽선: 법선 방향으로 부풀린 메시를 뒷면만 그린다. 후처리 경계 검출보다 훨씬 싸다.
 const outlineMats = new Map<number, THREE.ShaderMaterial>();
 
@@ -78,7 +92,7 @@ export function outlineMat(thickness: number): THREE.ShaderMaterial {
       `,
       side: THREE.BackSide,
     });
-    outlineMats.set(thickness, m);
+    outlineMats.set(thickness, regOutline(m));
   }
   return m;
 }

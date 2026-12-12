@@ -50,6 +50,7 @@ export function createPanel(stats: Stats, onReset: () => void) {
   fx.add(f, 'slowmoTime', 0, 1.5, 0.05);
   fx.add(f, 'reaction');
   fx.add(f, 'particles');
+  fx.add(f, 'outlines');
   fx.add(f, 'decals');
   fx.add(f, 'sound');
   fx.add(f, 'volume', 0, 1, 0.05);
@@ -108,6 +109,9 @@ export function createPanel(stats: Stats, onReset: () => void) {
   dm.add(d, 'getUpHop', 0, 1.5, 0.05);
   dm.add(d, 'shakeTime', 0.1, 1.5, 0.01);
   dm.add(d, 'shakeSwings', 1, 8, 0.5);
+  dm.add(d, 'eyeRange', 10, 120, 1);
+  dm.add(d, 'eyeAmount', 0, 1.5, 0.05);
+  dm.add(d, 'eyeSpeed', 1, 30, 0.5);
   dm.add(d, 'shakeAmp', 0, 1.5, 0.05);
   dm.add(d, 'maxRagdolls', 1, 12, 1);
   dm.add(d, 'grabHoldFresh', 0.2, 5, 0.1);

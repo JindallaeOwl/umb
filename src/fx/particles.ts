@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { puffyStar } from '../render/shapes';
-import { toonMat } from '../render/toon';
+import { toonMat, regOutline } from '../render/toon';
 import { rand } from '../core/pool';
 import { smokeGeometry, smokeMaterial, syncSmokeUniforms } from './smoke';
 import { tuning } from '../debug/tuning';
@@ -84,7 +84,7 @@ function dropMat(color: number, emissive: number): THREE.MeshToonMaterial {
 
 // 물방울 외곽선: 방울 크기에 맞춰 같이 줄고 늘어나도록 인스턴스 행렬 전에 부풀린다
 function dropOutlineMat(thick: number): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return regOutline(new THREE.ShaderMaterial({
     uniforms: { thick: { value: thick } },
     vertexShader: /* glsl */ `
       uniform float thick;
@@ -95,7 +95,7 @@ function dropOutlineMat(thick: number): THREE.ShaderMaterial {
     `,
     fragmentShader: /* glsl */ `void main() { gl_FragColor = vec4(0.082, 0.082, 0.102, 1.0); }`,
     side: THREE.BackSide,
-  });
+  }));
 }
 
 const DEFS: Record<ParticleKind, KindDef> = {
