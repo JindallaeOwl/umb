@@ -57,6 +57,7 @@ interface Piece {
   fromP: THREE.Vector3;
   fromQ: THREE.Quaternion;
   delay: number;
+  trailT: number; // 연기 꼬리 다음 방울까지 남은 시간
   state: 'idle' | 'free' | 'return';
 }
 
@@ -82,6 +83,8 @@ export class Walls {
   private rimsDirty = true;
   /** 구멍이 메워질 때(위치, 방 안쪽 방향) — 소리·먼지용 */
   onRestore?: (pos: THREE.Vector3, normal: THREE.Vector3) => void;
+  // 빠르게 날아가는 조각 뒤에 연기 꼬리를 남길 때 부른다
+  onTrail?: (pos: THREE.Vector3, speed: number) => void;
 
   constructor(
     private phys: Physics,
@@ -191,6 +194,7 @@ export class Walls {
         fromP: new THREE.Vector3(),
         fromQ: new THREE.Quaternion(),
         delay: 0,
+        trailT: 0,
         state: 'idle',
       });
       _m.makeScale(0, 0, 0);
@@ -319,6 +323,7 @@ export class Walls {
       const sp = 4 + speed * 0.3;
       body.setAngvel({ x: rand(-sp, sp), y: rand(-sp, sp), z: rand(-sp, sp) }, true);
       piece.state = 'free';
+      piece.trailT = 0;
       piece.currP.copy(piece.slot);
       piece.prevP.copy(piece.slot);
       piece.currQ.copy(p.quat);
@@ -359,6 +364,16 @@ export class Walls {
       const r = piece.body.rotation();
       piece.currP.set(t.x, t.y, t.z);
       piece.currQ.set(r.x, r.y, r.z, r.w);
+      if (this.onTrail) {
+        piece.trailT -= dt;
+        const lv = piece.body.linvel();
+        const v2 = lv.x * lv.x + lv.y * lv.y + lv.z * lv.z;
+        const S = tuning.smoke;
+        if (piece.trailT <= 0 && v2 > S.trailSpeed * S.trailSpeed) {
+          piece.trailT = S.trailEvery;
+          this.onTrail(piece.currP, Math.sqrt(v2));
+        }
+      }
     }
     for (const p of this.panels) {
       if (!p.broken) continue;

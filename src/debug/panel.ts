@@ -111,6 +111,27 @@ export function createPanel(stats: Stats, onReset: () => void) {
   wa.add(w, 'restoreTime', 1, 15, 0.5);
   wa.add(w, 'respawnDelay', 0, 5, 0.1);
 
+  const sm = gui.addFolder('smoke');
+  const smk = tuning.smoke;
+  sm.add(smk, 'popTime', 0.02, 0.6, 0.01);
+  sm.add(smk, 'dissolveStart', 0, 0.95, 0.05);
+  sm.add(smk, 'dissolveCurve', 0.3, 3, 0.05);
+  sm.add(smk, 'dissolveShrink', 0, 1, 0.05);
+  sm.add(smk, 'noiseScale', 1, 25, 0.5);
+  sm.add(smk, 'edge', 0, 0.3, 0.01);
+  sm.add(smk, 'edgeShade', 0.3, 1, 0.02);
+  sm.add(smk, 'compress', 0, 2, 0.05);
+  sm.add(smk, 'compressBright', 0.8, 2, 0.05);
+  sm.add(smk, 'ringSize', 1, 8, 0.1);
+  sm.add(smk, 'ringAmount', 0.3, 2, 0.05);
+  sm.add(smk, 'ringBrake', 3, 30, 0.5);
+  sm.add(smk, 'curl', 0, 40, 0.5);
+  sm.add(smk, 'breachSize', 2, 14, 0.25);
+  sm.add(smk, 'jetLength', 0, 12, 0.1);
+  sm.add(smk, 'trailSize', 0, 2, 0.05);
+  sm.add(smk, 'trailEvery', 0.01, 0.15, 0.005);
+  sm.add(smk, 'trailSpeed', 0, 15, 0.5);
+
   const pl = gui.addFolder('player');
   const p = tuning.player;
   pl.add(p, 'speed', 1, 15, 0.1);
@@ -119,7 +140,7 @@ export function createPanel(stats: Stats, onReset: () => void) {
   pl.add(p, 'mouseSensitivity', 0.0005, 0.006, 0.0001);
 
   gui.add({ reset: onReset }, 'reset');
-  for (const folder of [sl, dm, co, wa, pl]) folder.close();
+  for (const folder of [sl, dm, co, wa, sm, pl]) folder.close();
 
   return {
     toggle() {

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { toonMat } from '../render/toon';
 import { rand } from '../core/pool';
+import { smokeGeometry, smokeMaterial, syncSmokeUniforms } from './smoke';
+import { tuning } from '../debug/tuning';
 
-export type ParticleKind = 'tooth' | 'spit' | 'blood' | 'dust' | 'chip' | 'star' | 'rubble';
+export type ParticleKind = 'tooth' | 'spit' | 'blood' | 'smoke' | 'chip' | 'star' | 'rubble';
 
 interface KindDef {
   geo: THREE.BufferGeometry;
@@ -11,18 +13,33 @@ interface KindDef {
   gravity: number;
   drag: number;
   bounce: number; // <0 이면 바닥에 닿을 때 사라짐
-  grow: number; // 수명 동안 크기 변화(먼지는 커지며 사라짐)
+  grow: number; // 수명 동안 크기 변화
+  spin?: number; // 회전 속도 배율 (기본 1)
+  smoke?: boolean; // 카툰 연기: 뿅 부풀고 침식 디졸브로 사라짐
+  trail?: boolean; // 빠르게 날 때 연기 꼬리를 남긴다
 }
 
 const DEFS: Record<ParticleKind, KindDef> = {
   tooth: { geo: new THREE.BoxGeometry(0.05, 0.065, 0.04), color: 0xfffbef, max: 60, gravity: 18, drag: 0.5, bounce: 0.45, grow: 0 },
   spit: { geo: new THREE.IcosahedronGeometry(0.025, 0), color: 0xbfe6ff, max: 160, gravity: 14, drag: 1.2, bounce: -1, grow: -0.6 },
   blood: { geo: new THREE.IcosahedronGeometry(0.022, 0), color: 0xd8262e, max: 160, gravity: 16, drag: 0.8, bounce: -1, grow: -0.2 },
-  dust: { geo: new THREE.IcosahedronGeometry(0.18, 1), color: 0xf3ead8, max: 120, gravity: -0.6, drag: 3.5, bounce: 0.1, grow: 1.6 },
+  smoke: { geo: smokeGeometry(), color: 0xf3ead8, max: 192, gravity: -0.6, drag: 3.5, bounce: 0.1, grow: 0.5, spin: 0.12, smoke: true },
   chip: { geo: new THREE.BoxGeometry(0.09, 0.03, 0.05), color: 0xd9a05b, max: 140, gravity: 18, drag: 0.6, bounce: 0.3, grow: 0 },
-  rubble: { geo: new THREE.BoxGeometry(0.2, 0.15, 0.17), color: 0x5f8f9c, max: 90, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0 },
+  rubble: { geo: new THREE.BoxGeometry(0.2, 0.15, 0.17), color: 0x5f8f9c, max: 90, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true },
   star: { geo: new THREE.OctahedronGeometry(0.06, 0), color: 0xffe14d, max: 40, gravity: 0, drag: 2.5, bounce: 0, grow: -1 },
 };
+
+// 파티클 하나에만 따로 주는 값. 호출하는 쪽이 객체 하나를 돌려 쓴다(매번 새로 만들지 않음)
+export interface SpawnOpts {
+  pop?: number; // 부푸는 데 걸리는 비율(수명 대비). 없으면 tuning.smoke.popTime
+  drag?: number; // 감속. 없으면 종류 기본값
+  curlAxis?: THREE.Vector3; // 이 축으로 속도 방향을 돌린다(말려 들어가는 소용돌이)
+  curlRate?: number; // 초당 회전(라디안)
+  bright?: number; // 밝기 배율 (1 = 기본색)
+  low?: boolean; // 낮은 우선순위(꼬리 등): 자리가 모자라면 먼저 밀려난다
+}
+
+const _white = new THREE.Color(1, 1, 1);
 
 class Group {
   readonly mesh: THREE.InstancedMesh;
@@ -33,13 +50,24 @@ class Group {
   private life: Float32Array;
   private maxLife: Float32Array;
   private size: Float32Array;
+  private popT: Float32Array;
+  private dragK: Float32Array;
+  private curl: Float32Array; // 축 xyz + 속도
+  private v0: Float32Array; // 처음 속력 (소용돌이는 빠를 때만 돈다)
+  private trailT: Float32Array;
+  private low: Uint8Array;
+  live = 0; // 지금 살아 있는 개수
+  private dis: THREE.InstancedBufferAttribute | null = null;
   private next = 0;
   private alive = 0;
+  private high = 0; // 살아 있는 것 중 가장 큰 번호 + 1 (그리는 개수)
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
   private p = new THREE.Vector3();
   private s = new THREE.Vector3();
+  private c = new THREE.Color();
+  onTrail?: (p: THREE.Vector3, speed: number) => void;
 
   constructor(
     scene: THREE.Scene,
@@ -47,7 +75,17 @@ class Group {
     private onLand?: (p: THREE.Vector3) => void,
   ) {
     const n = def.max;
-    this.mesh = new THREE.InstancedMesh(def.geo, toonMat(def.color), n);
+    this.mesh = new THREE.InstancedMesh(def.geo, def.smoke ? smokeMaterial(def.color) : toonMat(def.color), n);
+    if (def.smoke) {
+      this.dis = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
+      this.dis.setUsage(THREE.DynamicDrawUsage);
+      const seed = new Float32Array(n);
+      for (let i = 0; i < n; i++) seed[i] = Math.random() * 10;
+      def.geo.setAttribute('aDis', this.dis);
+      def.geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 1));
+      for (let i = 0; i < n; i++) this.mesh.setColorAt(i, _white);
+      this.mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    }
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -58,33 +96,93 @@ class Group {
     this.life = new Float32Array(n);
     this.maxLife = new Float32Array(n);
     this.size = new Float32Array(n);
+    this.popT = new Float32Array(n);
+    this.dragK = new Float32Array(n);
+    this.curl = new Float32Array(n * 4);
+    this.v0 = new Float32Array(n);
+    this.trailT = new Float32Array(n);
+    this.low = new Uint8Array(n);
     this.m.makeScale(0, 0, 0);
     for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, this.m);
-    this.mesh.count = n;
+    this.mesh.count = 0;
     this.mesh.visible = false;
     scene.add(this.mesh);
   }
 
-  spawn(p: THREE.Vector3, v: THREE.Vector3, life: number, size = 1) {
+  // 빈 자리부터 쓴다. 다 차 있으면 낮은 우선순위(꼬리)부터, 그것도 없으면 다음 차례를 덮어쓴다
+  private take(): number {
+    const n = this.def.max;
+    for (let k = 0; k < n; k++) {
+      const i = (this.next + k) % n;
+      if (this.life[i] <= 0) {
+        this.next = (i + 1) % n;
+        return i;
+      }
+    }
+    for (let k = 0; k < n; k++) {
+      const i = (this.next + k) % n;
+      if (this.low[i]) {
+        this.next = (i + 1) % n;
+        return i;
+      }
+    }
     const i = this.next;
-    this.next = (this.next + 1) % this.def.max;
-    this.pos.set([p.x, p.y, p.z], i * 3);
-    this.vel.set([v.x, v.y, v.z], i * 3);
-    this.rot.set([rand(0, 6), rand(0, 6), rand(0, 6)], i * 3);
-    this.spin.set([rand(-15, 15), rand(-15, 15), rand(-15, 15)], i * 3);
+    this.next = (i + 1) % n;
+    return i;
+  }
+
+  spawn(p: THREE.Vector3, v: THREE.Vector3, life: number, size = 1, o?: SpawnOpts) {
+    const i = this.take();
+    const k = i * 3;
+    this.pos[k] = p.x;
+    this.pos[k + 1] = p.y;
+    this.pos[k + 2] = p.z;
+    this.vel[k] = v.x;
+    this.vel[k + 1] = v.y;
+    this.vel[k + 2] = v.z;
+    this.rot[k] = rand(0, 6);
+    this.rot[k + 1] = rand(0, 6);
+    this.rot[k + 2] = rand(0, 6);
+    const sp = 15 * (this.def.spin ?? 1);
+    this.spin[k] = rand(-sp, sp);
+    this.spin[k + 1] = rand(-sp, sp);
+    this.spin[k + 2] = rand(-sp, sp);
     this.life[i] = life;
     this.maxLife[i] = life;
     this.size[i] = size;
-    this.alive = this.def.max;
+    this.popT[i] = o?.pop ?? -1;
+    this.dragK[i] = o?.drag ?? this.def.drag;
+    const ax = o?.curlAxis;
+    this.curl[i * 4 + 3] = ax ? (o!.curlRate ?? 0) : 0;
+    if (ax) {
+      this.curl[i * 4] = ax.x;
+      this.curl[i * 4 + 1] = ax.y;
+      this.curl[i * 4 + 2] = ax.z;
+    }
+    this.v0[i] = Math.max(0.01, v.length());
+    this.trailT[i] = 0;
+    this.low[i] = o?.low ? 1 : 0;
+    if (this.mesh.instanceColor) {
+      const b = o?.bright ?? 1;
+      this.c.setRGB(b, b, b);
+      this.mesh.setColorAt(i, this.c);
+      this.mesh.instanceColor.needsUpdate = true;
+    }
+    if (i + 1 > this.high) this.high = i + 1;
+    this.mesh.count = this.high;
+    this.alive = 1;
+    this.live++;
     this.mesh.visible = true;
   }
 
   update(dt: number) {
     if (this.alive === 0) return;
     const d = this.def;
-    let any = false;
-    const drag = Math.exp(-d.drag * dt);
-    for (let i = 0; i < d.max; i++) {
+    let high = 0;
+    let live = 0;
+    const baseDrag = Math.exp(-d.drag * dt);
+    const S = tuning.smoke;
+    for (let i = 0; i < this.high; i++) {
       if (this.life[i] <= 0) continue;
       this.life[i] -= dt;
       const k = i * 3;
@@ -93,15 +191,32 @@ class Group {
         this.mesh.setMatrixAt(i, this.m);
         continue;
       }
-      any = true;
+      high = i + 1;
+      live++;
+      const drag = this.dragK[i] === d.drag ? baseDrag : Math.exp(-this.dragK[i] * dt);
       this.vel[k + 1] -= d.gravity * dt;
       this.vel[k] *= drag;
       this.vel[k + 1] *= drag;
       this.vel[k + 2] *= drag;
+      // 소용돌이: 속도 방향을 축 둘레로 돌린다(로드리게스 회전)
+      const cr = this.curl[i * 4 + 3];
+      if (cr !== 0 && dt > 0) {
+        const ax = this.curl[i * 4], ay = this.curl[i * 4 + 1], az = this.curl[i * 4 + 2];
+        const vx = this.vel[k], vy = this.vel[k + 1], vz = this.vel[k + 2];
+        // 속도에 비례해 돈다 → 감속하면 말림도 멈춘다(총 회전 ≈ 회전 속도 / 감속). 안 그러면 중심으로 되감긴다
+        const th = cr * dt * Math.min(1, Math.sqrt(vx * vx + vy * vy + vz * vz) / this.v0[i]);
+        const cs = Math.cos(th), sn = Math.sin(th);
+        const dot = (ax * vx + ay * vy + az * vz) * (1 - cs);
+        this.vel[k] = vx * cs + (ay * vz - az * vy) * sn + ax * dot;
+        this.vel[k + 1] = vy * cs + (az * vx - ax * vz) * sn + ay * dot;
+        this.vel[k + 2] = vz * cs + (ax * vy - ay * vx) * sn + az * dot;
+      }
       this.pos[k] += this.vel[k] * dt;
       this.pos[k + 1] += this.vel[k + 1] * dt;
       this.pos[k + 2] += this.vel[k + 2] * dt;
-      if (this.pos[k + 1] < 0.02 && this.vel[k + 1] < 0) {
+      // 연기는 몸통이 바닥에 반쯤 파묻히지 않게 조금 띄운다
+      const floor = this.dis ? 0.15 * this.size[i] : 0.02;
+      if (this.pos[k + 1] < floor && this.vel[k + 1] < 0) {
         if (d.bounce < 0) {
           this.p.set(this.pos[k], 0, this.pos[k + 2]);
           this.onLand?.(this.p);
@@ -110,19 +225,38 @@ class Group {
           this.mesh.setMatrixAt(i, this.m);
           continue;
         }
-        this.pos[k + 1] = 0.02;
+        this.pos[k + 1] = floor;
         this.vel[k + 1] *= -d.bounce;
         this.vel[k] *= 0.6;
         this.vel[k + 2] *= 0.6;
         this.spin[k] *= 0.5;
         this.spin[k + 2] *= 0.5;
       }
+      if (d.trail && this.onTrail && dt > 0) {
+        this.trailT[i] -= dt;
+        const v2 = this.vel[k] ** 2 + this.vel[k + 1] ** 2 + this.vel[k + 2] ** 2;
+        if (this.trailT[i] <= 0 && v2 > S.trailSpeed * S.trailSpeed) {
+          this.trailT[i] = S.trailEvery;
+          this.p.set(this.pos[k], this.pos[k + 1], this.pos[k + 2]);
+          this.onTrail(this.p, Math.sqrt(v2));
+        }
+      }
       this.rot[k] += this.spin[k] * dt;
       this.rot[k + 1] += this.spin[k + 1] * dt;
       this.rot[k + 2] += this.spin[k + 2] * dt;
       const t = 1 - this.life[i] / this.maxLife[i];
       let sc = this.size[i] * Math.max(0.001, 1 + d.grow * t);
-      if (d.grow > 0) sc *= 1 - t * t; // 먼지는 커지다 사라짐
+      if (this.dis) {
+        // 뿅 하고 순식간에 부풀었다가(살짝 넘쳤다 돌아옴) 천천히 더 퍼지며 깎여 나간다
+        const pt = this.popT[i] < 0 ? S.popTime : this.popT[i];
+        const u = pt <= 0 ? 1 : Math.min(t / pt, 1);
+        const pop = 1 + 2.70158 * Math.pow(u - 1, 3) + 1.70158 * Math.pow(u - 1, 2);
+        sc *= 0.3 + 0.7 * pop;
+        const ds = Math.min(S.dissolveStart, 0.99);
+        const dv = t <= ds ? 0 : Math.pow((t - ds) / (1 - ds), S.dissolveCurve);
+        this.dis.setX(i, dv * 1.02);
+        sc *= 1 - S.dissolveShrink * dv; // 깎이면서 살짝 오므라들어 가는 조각이 남지 않게
+      }
       this.e.set(this.rot[k], this.rot[k + 1], this.rot[k + 2]);
       this.q.setFromEuler(this.e);
       this.p.set(this.pos[k], this.pos[k + 1], this.pos[k + 2]);
@@ -130,8 +264,12 @@ class Group {
       this.m.compose(this.p, this.q, this.s);
       this.mesh.setMatrixAt(i, this.m);
     }
+    this.high = high;
+    this.live = live;
+    this.mesh.count = high;
     this.mesh.instanceMatrix.needsUpdate = true;
-    if (!any) {
+    if (this.dis) this.dis.needsUpdate = true;
+    if (high === 0) {
       this.alive = 0;
       this.mesh.visible = false;
     }
@@ -143,6 +281,9 @@ class Group {
     for (let i = 0; i < this.def.max; i++) this.mesh.setMatrixAt(i, this.m);
     this.mesh.instanceMatrix.needsUpdate = true;
     this.alive = 0;
+    this.high = 0;
+    this.live = 0;
+    this.mesh.count = 0;
     this.mesh.visible = false;
   }
 }
@@ -150,17 +291,19 @@ class Group {
 export class Particles {
   private groups: Record<ParticleKind, Group>;
   private v = new THREE.Vector3();
+  private trailOpts: SpawnOpts = { pop: 0.12, drag: 5, low: true };
 
   constructor(scene: THREE.Scene, onBloodLand: (p: THREE.Vector3) => void) {
     this.groups = {
       tooth: new Group(scene, DEFS.tooth),
       spit: new Group(scene, DEFS.spit),
       blood: new Group(scene, DEFS.blood, onBloodLand),
-      dust: new Group(scene, DEFS.dust),
+      smoke: new Group(scene, DEFS.smoke),
       chip: new Group(scene, DEFS.chip),
       star: new Group(scene, DEFS.star),
       rubble: new Group(scene, DEFS.rubble),
     };
+    this.groups.rubble.onTrail = (p) => this.trailPuff(p, 1);
   }
 
   // dir 방향 원뿔로 퍼뜨린다
@@ -177,9 +320,25 @@ export class Particles {
     }
   }
 
-  // 바닥에 퍼지는 먼지 고리
-  dustRing(at: THREE.Vector3, count: number, speed: number) {
-    const g = this.groups.dust;
+  // 연기 한 덩어리 (속도·감속·소용돌이를 따로 준다)
+  smoke(at: THREE.Vector3, vel: THREE.Vector3, life: number, size: number, o?: SpawnOpts) {
+    this.groups.smoke.spawn(at, vel, life, size, o);
+  }
+
+  // 날아가는 파편 뒤에 남는 작은 연기
+  trailPuff(at: THREE.Vector3, scale: number) {
+    const S = tuning.smoke;
+    if (S.trailSize <= 0) return;
+    // 큰 연기(고리·제트) 자리를 뺏지 않도록, 풀이 어느 정도 차면 꼬리는 건너뛴다
+    const g = this.groups.smoke;
+    if (g.live > g.def.max * 0.6) return;
+    this.v.set(rand(-0.3, 0.3), rand(0, 0.4), rand(-0.3, 0.3));
+    this.groups.smoke.spawn(at, this.v, rand(0.3, 0.5), rand(0.35, 0.6) * S.trailSize * scale, this.trailOpts);
+  }
+
+  // 바닥에 퍼지는 연기 고리
+  smokeRing(at: THREE.Vector3, count: number, speed: number) {
+    const g = this.groups.smoke;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
       this.v.set(Math.cos(a) * speed, rand(0.3, 1.2), Math.sin(a) * speed);
@@ -188,6 +347,7 @@ export class Particles {
   }
 
   update(dt: number) {
+    syncSmokeUniforms();
     for (const g of Object.values(this.groups)) g.update(dt);
   }
 

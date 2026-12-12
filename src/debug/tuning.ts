@@ -73,6 +73,26 @@ export const tuning = {
     restoreTime: 4, // 구멍이 다시 메워지기까지 (초)
     respawnDelay: 1.2, // 밖으로 나간 허수아비가 바닥에 누운 뒤 사라지기까지 (초)
   },
+  smoke: {
+    popTime: 0.18, // 뿅 하고 부푸는 데 걸리는 비율(수명 대비)
+    dissolveStart: 0.3, // 수명의 이 비율부터 깎여 나가기 시작
+    dissolveCurve: 0.8, // 1보다 작으면 초반에 빨리, 크면 끝에 몰아서 깎인다
+    dissolveShrink: 0.35, // 깎이는 동안 같이 줄어드는 정도
+    noiseScale: 5, // 구멍 무늬 촘촘함 (클수록 작은 구멍 여럿)
+    edge: 0.08, // 깎이는 가장자리 어두운 띠 두께
+    edgeShade: 0.72, // 그 띠의 밝기
+    compress: 1, // 1단계 압축 덩어리 크기 (0이면 끔)
+    compressBright: 1.35, // 압축 덩어리 밝기
+    ringSize: 4, // 가장 셀 때(관통) 벽면 고리 지름(m). 약할수록 작아진다
+    ringAmount: 1, // 고리 덩어리 수 배율
+    ringBrake: 14, // 퍼지는 속도와 급제동 (클수록 순식간에 퍼지고 확 멈춤)
+    curl: 14, // 방 쪽으로 말려 나오는 소용돌이 세기
+    breachSize: 7, // 관통(벽 뚫을 때) 앞면 도넛 지름(m)
+    jetLength: 6, // 관통 뒷면 제트 길이(m)
+    trailSize: 1, // 파편 연기 꼬리 크기 (0이면 끔)
+    trailEvery: 0.035, // 꼬리 방울 간격(초)
+    trailSpeed: 4, // 이 속도보다 빠른 파편만 꼬리를 남긴다
+  },
   fx: {
     hitstop: true,
     hitstopMin: 0.03,

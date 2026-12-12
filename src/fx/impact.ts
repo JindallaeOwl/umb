@@ -87,14 +87,15 @@ export class Impact {
       if (s > 0.3) p.burst('blood', point, dir, Math.floor(s * 12), [2, 5 + s * 3], 0.5, [0.6, 1.1], [0.7, 1.3]);
     }
     if (kind === 'slap' && s > 0.5) p.burst('star', point, this.up, 4 + Math.floor(s * 6), [2, 5], 1, [0.3, 0.5], [1, 1.6]);
-    if (kind === 'wall' || kind === 'chain' || kind === 'floor') {
+    // 벽꿍 중·강 연기는 SmokeFx가 따로 낸다(단계별 고리·도넛·제트)
+    if ((kind === 'wall' && s < tuning.walls.chipFrom) || kind === 'chain' || kind === 'floor') {
       const back = dir.clone().negate();
-      p.burst('dust', point, back, 4 + Math.floor(s * 10), [1, 4], 0.9, [0.4, 0.7], [0.5, 1.2]);
-      if (s > 0.4) p.dustRing(new THREE.Vector3(point.x, 0.1, point.z), 10, 3 + s * 4);
+      p.burst('smoke', point, back, 4 + Math.floor(s * 10), [1, 4], 0.9, [0.4, 0.7], [0.5, 1.2]);
+      if (s > 0.4 && kind !== 'wall') p.smokeRing(new THREE.Vector3(point.x, 0.1, point.z), 10, 3 + s * 4);
     }
     if (kind === 'break') {
       p.burst('chip', point, this.up, 8 + Math.floor(s * 10), [2, 6], 1, [0.8, 1.4]);
-      p.burst('dust', point, this.up, 5, [0.5, 2], 1, [0.3, 0.6], [0.5, 1]);
+      p.burst('smoke', point, this.up, 5, [0.5, 2], 1, [0.3, 0.6], [0.5, 1]);
     }
   }
 }

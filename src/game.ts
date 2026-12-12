@@ -5,7 +5,7 @@ import { clamp, rand } from './core/pool';
 import { Graphics } from './render/renderer';
 import { Physics, type Owner } from './physics/world';
 import { buildArena, ARENA_HALF } from './world/arena';
-import { Walls, WALL_COLOR, BAND_COLOR } from './world/walls';
+import { Walls, WALL_COLOR, BAND_COLOR, WALL_T } from './world/walls';
 import { Props } from './world/props';
 import { Dummy, DUMMY_TYPES } from './enemy/dummy';
 import { Player } from './player/controller';
@@ -13,6 +13,7 @@ import { Hands } from './player/hands';
 import { SlapSystem } from './player/slap';
 import { CameraFX } from './fx/shake';
 import { Particles } from './fx/particles';
+import { SmokeFx } from './fx/smokefx';
 import { Decals } from './fx/decals';
 import { Sfx } from './fx/audio';
 import { Impact } from './fx/impact';
@@ -37,6 +38,7 @@ export class Game {
   private walls!: Walls;
   private cam = new CameraFX();
   private particles!: Particles;
+  private smokeFx!: SmokeFx;
   private decals!: Decals;
   private sfx = new Sfx();
   private impact!: Impact;
@@ -74,17 +76,19 @@ export class Game {
     this.particles = new Particles(scene, (p) => {
       if (tuning.fx.decals && Math.random() < 0.5) this.decals.splat(p, 0.12 + Math.random() * 0.18);
     });
+    this.smokeFx = new SmokeFx(this.particles, this.loop);
+    this.walls.onTrail = (p) => this.particles.trailPuff(p, 1.3);
     this.impact = new Impact(this.loop, this.gfx, this.cam, this.particles, this.sfx);
     // 구멍이 메워지는 '뿅', 허수아비가 사라지고 다시 서는 '뿅'
     this.walls.onRestore = (pos, n) => {
       this.sfx.pop(pos, rand(0.85, 1.05));
       _pt.copy(pos).addScaledVector(n, 0.6);
-      this.particles.burst('dust', _pt, n, 10, [1, 3.5], 1, [0.35, 0.6], [0.7, 1.2]);
+      this.particles.burst('smoke', _pt, n, 10, [1, 3.5], 1, [0.35, 0.6], [0.7, 1.2]);
     };
     for (const d of this.dummies) {
       d.onPoof = (pos, appear) => {
         this.sfx.pop(pos, appear ? 1.15 : 0.9, appear ? 0.8 : 0.6);
-        this.particles.burst('dust', pos, _n.set(0, 1, 0), appear ? 12 : 9, [1.5, 4], 1, [0.35, 0.6], [0.8, 1.4]);
+        this.particles.burst('smoke', pos, _n.set(0, 1, 0), appear ? 12 : 9, [1.5, 4], 1, [0.35, 0.6], [0.8, 1.4]);
         if (appear) this.particles.burst('star', pos, _n.set(0, 1, 0), 6, [2, 4], 1, [0.3, 0.5], [1, 1.4]);
       };
     }
@@ -124,6 +128,7 @@ export class Game {
     this.walls.reset();
     for (const d of this.dummies) d.reset();
     this.particles.clear();
+    this.smokeFx.clear();
     this.decals.clear();
   }
 
@@ -213,7 +218,7 @@ export class Game {
           for (const p of this.walls.smash(other.id, _pt, v)) this.decals.hideCracksIn(p.pos, 1);
           d.setFlightVelocity(v.clone().multiplyScalar(W.breakKeep));
           this.particles.burst('rubble', _pt, dir, 10 + Math.floor(s * 8), [3, 9], 0.9, [1.2, 2], [0.8, 1.6]);
-          this.particles.burst('dust', _pt, _n, 14, [1, 5], 1, [0.5, 0.9], [0.9, 1.6]);
+          this.smokeFx.breach(_pt, _n, dir, WALL_T);
           this.impact.hit({ strength: s, point: _pt.clone(), dir, kind: 'wall' });
           return;
         }
@@ -221,6 +226,7 @@ export class Game {
         if (s >= W.chipFrom) {
           const k = (s - W.chipFrom) / Math.max(0.01, W.breakFrom - W.chipFrom);
           this.particles.burst('rubble', _pt, _n, 4 + Math.floor(k * 8), [2, 5 + k * 3], 0.8, [1, 1.6], [0.6, 1.2 + k * 0.4]);
+          this.smokeFx.wallSlam(_pt, _n, k);
         }
       }
       // 1단계(+2단계): 입체로 파인 자국. 세게 꽂히면 몸통만 하게(지름 ~1.4m), 약하면 그 절반
@@ -299,6 +305,7 @@ export class Game {
     for (const d of this.dummies) d.render(f.alpha, f.simDt);
     this.props.render(f.alpha);
     this.walls.render(f.alpha, f.simDt);
+    this.smokeFx.update(f.simDt);
     this.particles.update(f.simDt);
 
     // 조준점이 맞힐 때 톡 튄다
