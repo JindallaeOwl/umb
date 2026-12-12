@@ -150,7 +150,7 @@ export class Game {
     });
 
     const ragdolls = this.dummies.filter((d) => d.state === 'ragdoll').length;
-    for (const d of this.dummies) d.postStep(dt, this.now, this.player.position, ragdolls);
+    for (const d of this.dummies) d.postStep(dt, this.now, ragdolls);
     this.props.step(dt);
     this.walls.step(dt);
   }

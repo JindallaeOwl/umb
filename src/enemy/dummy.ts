@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bodyGeometry, skinnedOutlineMat, Face, CheekPrint, HEAD_R, HEAD_C, REST_ARM, REST_LEG, SHOULDER, HIP, ARM_LEN, LEG_LEN, type Expr } from './dummyModel';
+import { bodyGeometry, bodyDist, partDist, skinnedOutlineMat, Face, HEAD_R, HEAD_C, REST_ARM, REST_LEG, SHOULDER, HIP, ARM_LEN, LEG_LEN, type Expr } from './dummyModel';
 import { toonMesh, toonMat } from '../render/toon';
-import { createHandprint } from '../fx/decals';
+import { BodyMarks } from './bodyMarks';
 import { tuning } from '../debug/tuning';
 import { clamp, damp, rand } from '../core/pool';
 import { ARENA_HALF } from '../world/arena';
@@ -74,6 +74,21 @@ const _m = new THREE.Matrix4();
 const _m2 = new THREE.Matrix4();
 const _s = new THREE.Vector3(1, 1, 1);
 const UP = new THREE.Vector3(0, 1, 0);
+const _o = new THREE.Vector3();
+const _d = new THREE.Vector3();
+const _p = new THREE.Vector3();
+
+export const HEAD_PART = 2;
+
+export interface BodyHit {
+  part: number; // 부위 번호 (2 = 머리)
+  t: number; // 광선 거리
+  world: THREE.Vector3; // 맞은 자리(월드)
+  bind: THREE.Vector3; // 맞은 자리(스킨 전 좌표)
+  normal: THREE.Vector3; // 표면 법선(스킨 전 좌표)
+  up: THREE.Vector3; // 월드 위쪽(스킨 전 좌표)
+  look: THREE.Vector3; // 시선 방향(스킨 전 좌표)
+}
 
 export class Dummy {
   readonly root = new THREE.Object3D(); // 캡슐 중심
@@ -97,6 +112,7 @@ export class Dummy {
   private prevC = new THREE.Vector3();
   private currC = new THREE.Vector3();
   private yaw = 0;
+  private homeYaw = 0; // 처음 선 방향. 플레이어를 쳐다보며 따라 돌지 않는다(제자리에 다시 서면 이 방향)
   private visualQ = new THREE.Quaternion();
   private spin = 0;
   private headYaw = 0;
@@ -104,10 +120,10 @@ export class Dummy {
   private tilt = 0;
   private tiltVel = 0;
   private squash = 0;
-  private handprint: THREE.Mesh;
-  private cheek: CheekPrint;
+  private body!: THREE.SkinnedMesh;
+  private marks = new BodyMarks();
+  private lastRoll = 0;
   private face: Face;
-  private handprintAge = 99;
   private stars: THREE.Group;
   private holdTarget = new THREE.Vector3();
   readonly preVel = new THREE.Vector3();
@@ -201,8 +217,11 @@ export class Dummy {
     const skeleton = new THREE.Skeleton(this.parts.map((p) => p.mesh));
     const geo = bodyGeometry().clone();
     geo.scale(k, k, k);
-    const body = new THREE.SkinnedMesh(geo, toonMat(type.color));
-    const outline = new THREE.SkinnedMesh(geo, skinnedOutlineMat());
+    const bodyMat = toonMat(type.color).clone();
+    this.marks.patchBody(bodyMat);
+    const body = new THREE.SkinnedMesh(geo, bodyMat);
+    const outline = new THREE.SkinnedMesh(geo, skinnedOutlineMat((sh) => this.marks.patchOutlineVertex(sh)));
+    this.body = body;
     for (const m of [body, outline]) {
       m.frustumCulled = false; // 래그돌이면 뼈가 캡슐(root)에서 멀리 떨어진다
       this.bodyOffset.add(m);
@@ -212,13 +231,10 @@ export class Dummy {
 
     this.face = new Face(k);
     this.parts[HEAD].mesh.add(this.face.group);
-    this.handprint = createHandprint();
-    this.cheek = new CheekPrint(this.handprint, HEAD_R * k);
-    this.parts[HEAD].mesh.add(this.cheek.pivot);
     this.stars = this.buildStars();
     this.parts[HEAD].mesh.add(this.stars);
 
-    this.yaw = Math.atan2(-home.x, 8 - home.z);
+    this.yaw = this.homeYaw = Math.atan2(-home.x, 8 - home.z);
     this.syncCapsule(true);
   }
 
@@ -286,18 +302,84 @@ export class Dummy {
       this.tiltVel += sign * (3 + strength * 8);
       this.squash = 0.6 + strength * 0.6;
     }
+  }
 
-    if (tuning.fx.decals) {
-      // 손이 들어온 쪽 볼(얼굴 정면)에 손자국
-      const local = swingDir.clone().applyAxisAngle(UP, -this.yaw);
-      const side = local.x > 0 ? -1 : 1;
-      const hp = this.handprint;
-      const k = this.k;
-      this.cheek.place(_v2.set(side * 0.5, -0.32, 0.8), (0.17 + strength * 0.07) * k, side * 0.35 + rand(-0.25, 0.25));
-      hp.visible = true;
-      (hp.material as THREE.MeshBasicMaterial).opacity = 0.95;
-      this.handprintAge = 0;
+  // ── 맞은 자리 찾기 ─────────────────────────
+  // 시선(월드 광선)이 몸 표면에 닿는 곳. 부위(뼈)마다 광선을 몸을 만든 자세 좌표로 옮겨
+  // 외형을 만든 거리 함수 그대로 따라가며 찾는다 → 마칭 큐브 메시와 같은 표면, 부위를 따라 붙는다
+  locate(origin: THREE.Vector3, dir: THREE.Vector3, maxT: number): BodyHit | null {
+    const k = this.k;
+    const body = this.body;
+    const bones = body.skeleton.bones;
+    const inv = body.skeleton.boneInverses;
+    let best: BodyHit | null = null;
+    for (let i = 0; i < 7; i++) {
+      // 스킨 전 좌표 → 월드 (이 뼈 하나만 따른다고 볼 때)
+      _m.copy(body.matrixWorld).multiply(body.bindMatrixInverse).multiply(bones[i].matrixWorld).multiply(inv[i]).multiply(body.bindMatrix);
+      _m2.copy(_m).invert();
+      _o.copy(origin).applyMatrix4(_m2);
+      _d.copy(origin).add(dir).applyMatrix4(_m2).sub(_o);
+      const sf = _d.length();
+      _d.divideScalar(sf);
+      const tMax = maxT * sf;
+      let t = 0;
+      let hit = false;
+      for (let it = 0; it < 80 && t < tMax; it++) {
+        _p.copy(_o).addScaledVector(_d, t);
+        const dist = bodyDist(_p.x / k, _p.y / k, _p.z / k) * k;
+        if (dist < 0.0015 * k) {
+          hit = true;
+          break;
+        }
+        t += Math.max(dist * 0.9, 0.002);
+      }
+      if (!hit) continue;
+      // 그 자리가 실제로 이 뼈에 붙은 부위일 때만
+      let near = 0, nd = Infinity;
+      for (let j = 0; j < 7; j++) {
+        const dj = partDist(j, _p.x / k, _p.y / k, _p.z / k);
+        if (dj < nd) {
+          nd = dj;
+          near = j;
+        }
+      }
+      if (near !== i) continue;
+      const tw = t / sf;
+      if (best && tw >= best.t) continue;
+      const e = 0.003;
+      const x = _p.x / k, y = _p.y / k, z = _p.z / k;
+      const n = new THREE.Vector3(
+        bodyDist(x + e, y, z) - bodyDist(x - e, y, z),
+        bodyDist(x, y + e, z) - bodyDist(x, y - e, z),
+        bodyDist(x, y, z + e) - bodyDist(x, y, z - e),
+      ).normalize();
+      // 월드 위쪽·시선 방향을 이 부위 좌표로 (손가락 방향 잡는 데 쓴다)
+      const up = UP.clone().transformDirection(_m2);
+      const look = dir.clone().transformDirection(_m2);
+      best = { part: i, t: tw, world: origin.clone().addScaledVector(dir, tw), bind: _p.clone(), normal: n, up, look };
     }
+    return best;
+  }
+
+  // 맞은 자리에 손자국(세면 멍). mirror: 1 = 손바닥, -1 = 손등. side: 손이 지나가는 쪽(손가락 기울기)
+  mark(hit: BodyHit, strength: number, mirror: number, side: number) {
+    const M = tuning.marks;
+    const n = hit.normal;
+    const t = hit.up.clone().addScaledVector(n, -hit.up.dot(n));
+    if (t.lengthSq() < 0.09) t.copy(hit.look).addScaledVector(n, -hit.look.dot(n)); // 정수리 같은 곳
+    t.normalize();
+    // 손이 들어온 쪽으로 기울이되 매번 크게 다르게: 바로 전 자국과 비슷한 각이면 다시 뽑는다
+    let roll = side * 0.35 + rand(-M.roll, M.roll);
+    for (let i = 0; i < 4 && Math.abs(roll - this.lastRoll) < 0.45; i++) roll = side * 0.35 + rand(-M.roll, M.roll);
+    this.lastRoll = roll;
+    t.applyAxisAngle(n, roll);
+    this.marks.add(hit.bind, n, t, (M.size + strength * M.sizeStrength) * this.k * rand(0.92, 1.08), mirror, strength);
+  }
+
+  // 입 위치(침·이빨이 여기서 튄다)
+  mouthWorld(out: THREE.Vector3) {
+    const k = this.k;
+    return out.set(0, -0.085 * k, Math.sqrt(HEAD_R * HEAD_R - 0.085 * 0.085) * k).applyMatrix4(this.parts[HEAD].mesh.matrixWorld);
   }
 
   addStun(amount: number) {
@@ -478,7 +560,8 @@ export class Dummy {
     this.collider.setCollisionGroups(GROUPS.dummy);
     this.stun = 0;
     this.stars.visible = false;
-    this.handprint.visible = false;
+    this.marks.clear();
+    this.yaw = this.homeYaw;
     this.headYaw = this.headYawVel = this.tilt = this.tiltVel = 0;
     this.resetPose();
     this.spawnPop = -1;
@@ -503,7 +586,7 @@ export class Dummy {
     }
   }
 
-  postStep(dt: number, now: number, playerPos: THREE.Vector3, ragdollCount: number) {
+  postStep(dt: number, now: number, ragdollCount: number) {
     this.stateTime += dt;
     this.sinceHit += dt;
     const d = tuning.dummy;
@@ -578,14 +661,6 @@ export class Dummy {
     } else if (this.state !== 'recovering') {
       this.syncCapsule();
     }
-
-    // 서 있을 때는 플레이어 쪽으로 천천히 몸을 돌린다
-    if (this.standing) {
-      const target = Math.atan2(playerPos.x - this.currC.x, playerPos.z - this.currC.z);
-      let diff = target - this.yaw;
-      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-      this.yaw += diff * Math.min(1, dt * (this.state === 'stunned' ? 0.8 : 2.5));
-    }
   }
 
   // ── 렌더 ─────────────────────────────────
@@ -594,13 +669,7 @@ export class Dummy {
     const k = this.k;
     const head = this.parts[HEAD];
 
-    // 손자국 서서히 사라짐
-    if (this.handprint.visible) {
-      this.handprintAge += dt;
-      const mat = this.handprint.material as THREE.MeshBasicMaterial;
-      mat.opacity = this.handprintAge < 5 ? 0.95 : Math.max(0, 0.95 - (this.handprintAge - 5));
-      if (mat.opacity <= 0) this.handprint.visible = false;
-    }
+    this.marks.update(dt);
     if (this.stars.visible) this.stars.rotation.y += dt * 5;
     this.face.set(this.expression());
     this.face.update(dt);

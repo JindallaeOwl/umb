@@ -93,6 +93,20 @@ export const tuning = {
     trailEvery: 0.035, // 꼬리 방울 간격(초)
     trailSpeed: 4, // 이 속도보다 빠른 파편만 꼬리를 남긴다
   },
+  marks: {
+    size: 0.21, // 손자국 길이(m, 허수아비 크기 1 기준). 장갑 실제 길이와 같게
+    roll: 1.1, // 손자국 돌림 각 무작위 범위(±라디안)
+    sizeStrength: 0.06, // 세게 맞을수록 더 커지는 양
+    handTime: 5, // 손자국이 또렷하게 남는 시간(초)
+    handFade: 2, // 손자국이 옅어지는 시간
+    bruisePerHit: 1, // 맞을 때마다 쌓이는 멍(× 타격 세기)
+    bruiseFrom: 0.55, // 멍이 보이기 시작하는 누적량
+    bruiseMax: 2.5,
+    bruiseTime: 25, // 멍이 남는 시간
+    bruiseFade: 4,
+    mergeDist: 0.45, // 이 거리(손 길이 배율) 안을 또 맞으면 같은 자리로 친다
+    swell: 0.05, // 부어오르는 높이(손 길이 배율)
+  },
   fx: {
     hitstop: true,
     hitstopMin: 0.03,

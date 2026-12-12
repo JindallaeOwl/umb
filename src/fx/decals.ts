@@ -13,37 +13,6 @@ function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D, s: numb
   return t;
 }
 
-// 빨간 손자국: 손바닥 + 손가락 4개 + 엄지
-const handTex = canvasTexture(128, (g, s) => {
-  g.fillStyle = '#e0303a';
-  g.translate(s / 2, s / 2);
-  g.beginPath();
-  g.ellipse(0, 18, 26, 30, 0, 0, Math.PI * 2);
-  g.fill();
-  const fingers: [number, number, number][] = [
-    [-21, -22, -0.18],
-    [-7, -30, -0.05],
-    [8, -29, 0.06],
-    [21, -21, 0.2],
-  ];
-  for (const [x, y, r] of fingers) {
-    g.save();
-    g.translate(x, y);
-    g.rotate(r);
-    g.beginPath();
-    g.roundRect(-6, -24, 12, 38, 6);
-    g.fill();
-    g.restore();
-  }
-  g.save();
-  g.translate(-30, 22);
-  g.rotate(-0.9);
-  g.beginPath();
-  g.roundRect(-6, -18, 12, 30, 6);
-  g.fill();
-  g.restore();
-});
-
 // ── 벽꿍 자국: 입체로 파인 자국 ─────────────────────────
 // 가운데 어둡게 파인 바닥 + 둘레에 바깥으로 들려 튀어나온 깨진 돌 조각 링 + 안쪽에 꽂힌 파편.
 // 손·상자와 같은 툰 명암과 검은 외곽선을 쓴다. 지름 1 기준으로 만들어 두고 크기·회전만 바꿔 인스턴스로 그린다(플레이 중 새로 만들지 않음).
@@ -188,21 +157,6 @@ const splatTex = canvasTexture(128, (g, s) => {
     g.fill();
   }
 });
-
-export function createHandprint(): THREE.Mesh {
-  const mat = new THREE.MeshBasicMaterial({
-    map: handTex,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-  });
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
-  m.renderOrder = 2;
-  m.visible = false;
-  return m;
-}
 
 // 좁은 면(기둥)이나 튀어나온 띠·받침 너머로 자국이 허공에 삐져나가지 않게,
 // 자국마다 맞은 면의 범위(월드 좌표 상자)를 넘겨 그 밖의 픽셀은 버린다

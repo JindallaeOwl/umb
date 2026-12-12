@@ -17,12 +17,63 @@ interface KindDef {
   spin?: number; // 회전 속도 배율 (기본 1)
   smoke?: boolean; // 카툰 연기: 뿅 부풀고 침식 디졸브로 사라짐
   trail?: boolean; // 빠르게 날 때 연기 꼬리를 남긴다
+  drop?: { emissive: number; outline: number; stretch: number }; // 물방울: 날아가는 방향으로 늘어나고 외곽선·반짝이
+}
+
+// ── 카툰 물방울 ─────────────────────────────
+// 앞(+y)은 동그랗고 뒤로 뾰족하게 빠지는 눈물방울. 날아가는 방향으로 돌려 세우고 빠를수록 길게 늘인다
+function dropGeometry(r: number): THREE.BufferGeometry {
+  const pts: THREE.Vector2[] = [];
+  const TAIL = 7, HEAD = 6;
+  for (let i = 0; i < TAIL; i++) {
+    const u = 1 - i / TAIL; // 꼬리 끝(1) → 몸통(0)
+    pts.push(new THREE.Vector2(r * Math.pow(Math.cos((u * Math.PI) / 2), 1.3), -u * 1.9 * r));
+  }
+  for (let i = 0; i <= HEAD; i++) {
+    const a = (i / HEAD) * (Math.PI / 2);
+    pts.push(new THREE.Vector2(Math.max(r * Math.cos(a), 1e-4), r * Math.sin(a)));
+  }
+  return new THREE.LatheGeometry(pts, 10);
+}
+
+// 툰 명암 + 왼쪽 위에 또렷한 흰 반짝이 하나(화면 기준이라 어느 각도에서 봐도 같은 자리)
+function dropMat(color: number, emissive: number): THREE.MeshToonMaterial {
+  const m = toonMat(color).clone();
+  m.emissive.setHex(emissive);
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `{
+        float hl = dot(normal, normalize(vec3(-0.45, 0.6, 0.66)));
+        outgoingLight = mix(outgoingLight, vec3(1.0), smoothstep(0.86, 0.88, hl));
+      }
+      #include <opaque_fragment>`,
+    );
+  };
+  m.customProgramCacheKey = () => 'drop';
+  return m;
+}
+
+// 물방울 외곽선: 방울 크기에 맞춰 같이 줄고 늘어나도록 인스턴스 행렬 전에 부풀린다
+function dropOutlineMat(thick: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { thick: { value: thick } },
+    vertexShader: /* glsl */ `
+      uniform float thick;
+      void main() {
+        vec4 p = instanceMatrix * vec4(position + normal * thick, 1.0);
+        gl_Position = projectionMatrix * modelViewMatrix * p;
+      }
+    `,
+    fragmentShader: /* glsl */ `void main() { gl_FragColor = vec4(0.082, 0.082, 0.102, 1.0); }`,
+    side: THREE.BackSide,
+  });
 }
 
 const DEFS: Record<ParticleKind, KindDef> = {
   tooth: { geo: new THREE.BoxGeometry(0.05, 0.065, 0.04), color: 0xfffbef, max: 60, gravity: 18, drag: 0.5, bounce: 0.45, grow: 0 },
-  spit: { geo: new THREE.IcosahedronGeometry(0.025, 0), color: 0xbfe6ff, max: 160, gravity: 14, drag: 1.2, bounce: -1, grow: -0.6 },
-  blood: { geo: new THREE.IcosahedronGeometry(0.022, 0), color: 0xd8262e, max: 160, gravity: 16, drag: 0.8, bounce: -1, grow: -0.2 },
+  spit: { geo: dropGeometry(0.02), color: 0xd4f0ff, max: 160, gravity: 14, drag: 1.4, bounce: -1, grow: -0.45, drop: { emissive: 0x2c4a60, outline: 0.0055, stretch: 0.22 } },
+  blood: { geo: dropGeometry(0.019), color: 0xd8262e, max: 160, gravity: 16, drag: 0.8, bounce: -1, grow: -0.2, drop: { emissive: 0x3a0508, outline: 0.0055, stretch: 0.2 } },
   smoke: { geo: smokeGeometry(), color: 0xf3ead8, max: 192, gravity: -0.6, drag: 3.5, bounce: 0.1, grow: 0.5, spin: 0.12, smoke: true },
   chip: { geo: new THREE.BoxGeometry(0.09, 0.03, 0.05), color: 0xd9a05b, max: 140, gravity: 18, drag: 0.6, bounce: 0.3, grow: 0 },
   rubble: { geo: new THREE.BoxGeometry(0.2, 0.15, 0.17), color: 0x5f8f9c, max: 90, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true },
@@ -40,6 +91,7 @@ export interface SpawnOpts {
 }
 
 const _white = new THREE.Color(1, 1, 1);
+const _up = new THREE.Vector3(0, 1, 0);
 
 class Group {
   readonly mesh: THREE.InstancedMesh;
@@ -67,6 +119,8 @@ class Group {
   private p = new THREE.Vector3();
   private s = new THREE.Vector3();
   private c = new THREE.Color();
+  private dv = new THREE.Vector3();
+  private outline: THREE.InstancedMesh | null = null;
   onTrail?: (p: THREE.Vector3, speed: number) => void;
 
   constructor(
@@ -75,7 +129,16 @@ class Group {
     private onLand?: (p: THREE.Vector3) => void,
   ) {
     const n = def.max;
-    this.mesh = new THREE.InstancedMesh(def.geo, def.smoke ? smokeMaterial(def.color) : toonMat(def.color), n);
+    const mat = def.smoke ? smokeMaterial(def.color) : def.drop ? dropMat(def.color, def.drop.emissive) : toonMat(def.color);
+    this.mesh = new THREE.InstancedMesh(def.geo, mat, n);
+    if (def.drop) {
+      const o = new THREE.InstancedMesh(def.geo, dropOutlineMat(def.drop.outline), n);
+      o.instanceMatrix = this.mesh.instanceMatrix; // 행렬 버퍼를 같이 쓴다
+      o.frustumCulled = false;
+      o.count = 0;
+      this.mesh.add(o);
+      this.outline = o;
+    }
     if (def.smoke) {
       this.dis = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
       this.dis.setUsage(THREE.DynamicDrawUsage);
@@ -170,6 +233,7 @@ class Group {
     }
     if (i + 1 > this.high) this.high = i + 1;
     this.mesh.count = this.high;
+    if (this.outline) this.outline.count = this.high;
     this.alive = 1;
     this.live++;
     this.mesh.visible = true;
@@ -257,16 +321,27 @@ class Group {
         this.dis.setX(i, dv * 1.02);
         sc *= 1 - S.dissolveShrink * dv; // 깎이면서 살짝 오므라들어 가는 조각이 남지 않게
       }
-      this.e.set(this.rot[k], this.rot[k + 1], this.rot[k + 2]);
-      this.q.setFromEuler(this.e);
       this.p.set(this.pos[k], this.pos[k + 1], this.pos[k + 2]);
-      this.s.setScalar(sc);
+      if (d.drop) {
+        // 날아가는 방향으로 세우고, 빠를수록 길쭉하게(부피는 대충 유지)
+        const vx = this.vel[k], vy = this.vel[k + 1], vz = this.vel[k + 2];
+        const sp = Math.sqrt(vx * vx + vy * vy + vz * vz);
+        if (sp > 1e-3) this.q.setFromUnitVectors(_up, this.dv.set(vx / sp, vy / sp, vz / sp));
+        const el = 1 + Math.min(sp * d.drop.stretch, 1.6);
+        const th = sc / Math.sqrt(el);
+        this.s.set(th, sc * el, th);
+      } else {
+        this.e.set(this.rot[k], this.rot[k + 1], this.rot[k + 2]);
+        this.q.setFromEuler(this.e);
+        this.s.setScalar(sc);
+      }
       this.m.compose(this.p, this.q, this.s);
       this.mesh.setMatrixAt(i, this.m);
     }
     this.high = high;
     this.live = live;
     this.mesh.count = high;
+    if (this.outline) this.outline.count = high;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.dis) this.dis.needsUpdate = true;
     if (high === 0) {
@@ -284,6 +359,7 @@ class Group {
     this.high = 0;
     this.live = 0;
     this.mesh.count = 0;
+    if (this.outline) this.outline.count = 0;
     this.mesh.visible = false;
   }
 }

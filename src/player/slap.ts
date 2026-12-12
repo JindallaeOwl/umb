@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Input } from '../core/input';
 import type { Player } from './controller';
 import type { Hands } from './hands';
-import type { Dummy } from '../enemy/dummy';
+import { HEAD_PART, type Dummy } from '../enemy/dummy';
 import type { Props } from '../world/props';
 import type { Impact } from '../fx/impact';
 import type { Sfx } from '../fx/audio';
@@ -161,12 +161,12 @@ export class SlapSystem {
     const swingDir = _left.clone().multiplyScalar(this.swingBack ? -1 : 1);
     const dm = this.findDummy(s.reach, (x) => x.standing);
     if (dm) {
-      const head = dm.headWorld(new THREE.Vector3());
       const strength = s.quickStrength * (this.swingBack ? 1.1 : 1);
+      const at = this.strike(dm, strength, this.swingBack ? -1 : 1);
       dm.react(strength, swingDir);
       dm.addStun(s.stunPerSlap);
       dm.knock(_fwd.clone().setY(0).normalize().multiplyScalar(s.quickKnockback).addScaledVector(swingDir, 1.2));
-      this.d.impact.hit({ strength, point: head, dir: swingDir.clone().multiplyScalar(0.7).addScaledVector(_fwd, 0.3).normalize(), kind: 'slap', gore: true });
+      this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.7).addScaledVector(_fwd, 0.3).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, dust: !at.head });
       this.d.onHit(strength);
       return;
     }
@@ -179,9 +179,17 @@ export class SlapSystem {
       if (!o) return true;
       const imp = _fwd.clone().addScaledVector(swingDir, 0.6).normalize();
       if (o.kind === 'ragdoll') {
-        this.d.dummies[o.id].hitPart(o.part, imp.multiplyScalar(60).setY(25), now);
+        const dm = this.d.dummies[o.id];
         const pt = col.translation();
-        this.d.impact.hit({ strength: 0.3, point: new THREE.Vector3(pt.x, pt.y, pt.z), dir: imp, kind: 'slap', gore: false });
+        const point = new THREE.Vector3(pt.x, pt.y, pt.z);
+        // 쓰러진 몸에도 맞은 자리에 자국
+        const hit = dm.locate(_eye, _to.copy(point).sub(_eye).normalize(), 4);
+        if (hit) {
+          if (tuning.fx.decals) dm.mark(hit, 0.3, this.swingBack ? -1 : 1, this.swingBack ? -1 : 1);
+          point.copy(hit.world);
+        }
+        dm.hitPart(o.part, imp.multiplyScalar(60).setY(25), now);
+        this.d.impact.hit({ strength: 0.3, point, dir: imp, kind: 'slap', gore: false, dust: true });
         done = true;
       } else if (o.kind === 'prop') {
         const prop = this.d.props.get(o.id);
@@ -192,6 +200,23 @@ export class SlapSystem {
       return !done;
     });
     if (done) this.d.onHit(0.25);
+  }
+
+  // 시선이 닿은 부위에 자국을 남기고, 맞은 자리를 돌려준다. mirror: 1 = 손바닥, -1 = 손등
+  private strike(dm: Dummy, strength: number, mirror: number): { point: THREE.Vector3; head: boolean; mouth?: THREE.Vector3 } {
+    const reach = tuning.slap.reach + 1.5;
+    let hit = dm.locate(_eye, _fwd, reach);
+    if (!hit) {
+      // 시선이 몸을 살짝 비껴가면(조준 원뿔 안), 시선에 더 가까운 쪽(머리·몸통)을 향해 다시 찾는다
+      const toHead = dm.headWorld(new THREE.Vector3()).sub(_eye).normalize();
+      const toBody = dm.center.clone().sub(_eye).normalize();
+      const [a, b] = toHead.dot(_fwd) >= toBody.dot(_fwd) ? [toHead, toBody] : [toBody, toHead];
+      hit = dm.locate(_eye, a, reach) ?? dm.locate(_eye, b, reach);
+    }
+    if (!hit) return { point: dm.headWorld(new THREE.Vector3()), head: true, mouth: dm.mouthWorld(new THREE.Vector3()) };
+    if (tuning.fx.decals) dm.mark(hit, strength, mirror, mirror);
+    const head = hit.part === HEAD_PART;
+    return { point: hit.world, head, mouth: head ? dm.mouthWorld(new THREE.Vector3()) : undefined };
   }
 
   // ── 왼손 잡기 ─────────────────────────────
@@ -337,9 +362,9 @@ export class SlapSystem {
     if (!dm) return;
     this.aim();
     const swingDir = _left.clone();
-    const head = dm.headWorld(new THREE.Vector3());
+    const at = this.strike(dm, strength, 1);
     dm.react(strength, swingDir);
-    this.d.impact.hit({ strength, point: head, dir: swingDir.clone().multiplyScalar(0.6).addScaledVector(_fwd, 0.4).normalize(), kind: 'slap', gore: true });
+    this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.6).addScaledVector(_fwd, 0.4).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, dust: !at.head });
     this.d.onHit(strength);
 
     if (!launch) {

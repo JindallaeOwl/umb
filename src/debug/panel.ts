@@ -132,6 +132,21 @@ export function createPanel(stats: Stats, onReset: () => void) {
   sm.add(smk, 'trailEvery', 0.01, 0.15, 0.005);
   sm.add(smk, 'trailSpeed', 0, 15, 0.5);
 
+  const mk = gui.addFolder('marks');
+  const mm = tuning.marks;
+  mk.add(mm, 'size', 0.08, 0.4, 0.01);
+  mk.add(mm, 'sizeStrength', 0, 0.2, 0.01);
+  mk.add(mm, 'roll', 0, 3.14, 0.05);
+  mk.add(mm, 'handTime', 0, 20, 0.5);
+  mk.add(mm, 'handFade', 0.1, 6, 0.1);
+  mk.add(mm, 'bruisePerHit', 0, 3, 0.05);
+  mk.add(mm, 'bruiseFrom', 0, 2, 0.05);
+  mk.add(mm, 'bruiseMax', 0.5, 5, 0.1);
+  mk.add(mm, 'bruiseTime', 1, 60, 1);
+  mk.add(mm, 'bruiseFade', 0.1, 10, 0.1);
+  mk.add(mm, 'mergeDist', 0, 1.5, 0.05);
+  mk.add(mm, 'swell', 0, 0.2, 0.005);
+
   const pl = gui.addFolder('player');
   const p = tuning.player;
   pl.add(p, 'speed', 1, 15, 0.1);
@@ -140,7 +155,7 @@ export function createPanel(stats: Stats, onReset: () => void) {
   pl.add(p, 'mouseSensitivity', 0.0005, 0.006, 0.0001);
 
   gui.add({ reset: onReset }, 'reset');
-  for (const folder of [sl, dm, co, wa, sm, pl]) folder.close();
+  for (const folder of [sl, dm, co, wa, sm, mk, pl]) folder.close();
 
   return {
     toggle() {

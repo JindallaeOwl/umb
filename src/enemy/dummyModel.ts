@@ -49,7 +49,7 @@ const FLAT = 0.74; // 몸통·골반은 앞뒤로 납작하게(콩 모양)
 const limbEnd = (root: V3, side: number, ang: number, len: number): V3 => [root[0] * side + side * Math.sin(ang) * len, root[1] - Math.cos(ang) * len, 0];
 const ARM_E = [limbEnd(SHOULDER, 1, REST_ARM, ARM_LEN), limbEnd(SHOULDER, -1, REST_ARM, ARM_LEN)];
 const LEG_E = [limbEnd(HIP, 1, REST_LEG, LEG_LEN), limbEnd(HIP, -1, REST_LEG, LEG_LEN)];
-function partDist(i: number, x: number, y: number, z: number): number {
+export function partDist(i: number, x: number, y: number, z: number): number {
   switch (i) {
     case 0: return sdSphere(x, y, z / FLAT, [0, 0.9, 0], 0.15) * FLAT; // 몸통 안에 묻혀 튀어나오지 않는다
     case 1: return smin(
@@ -66,7 +66,7 @@ function partDist(i: number, x: number, y: number, z: number): number {
 }
 
 const _d = new Float64Array(7);
-function bodyDist(x: number, y: number, z: number): number {
+export function bodyDist(x: number, y: number, z: number): number {
   for (let i = 0; i < 7; i++) _d[i] = partDist(i, x, y, z);
   const core = smin(smin(_d[0], _d[1], 0.04), _d[2], 0.07);
   // 팔다리는 몸에 살짝만 녹여 붙인다(크게 녹이면 처진 어깨·엉덩이가 된다). 팔다리끼리는 붙지 않게 하나씩
@@ -173,11 +173,11 @@ export function bodyGeometry(): THREE.BufferGeometry {
 }
 
 // 뼈대 메시용 외곽선: 법선 방향으로 부풀려 뒷면만 그린다(스킨 적용 뒤에 부풀림)
-let outlineMatCache: THREE.MeshBasicMaterial | null = null;
-export function skinnedOutlineMat(): THREE.MeshBasicMaterial {
-  if (outlineMatCache) return outlineMatCache;
+// 허수아비마다 따로 만든다: 맞은 자리가 부어오르면 외곽선도 같이 부풀어야 해서 자국 값을 받는다
+export function skinnedOutlineMat(patch?: (sh: { uniforms: Record<string, THREE.IUniform>; vertexShader: string }) => void): THREE.MeshBasicMaterial {
   const m = new THREE.MeshBasicMaterial({ color: 0x15151a, side: THREE.BackSide });
   m.onBeforeCompile = (s) => {
+    patch?.(s);
     s.vertexShader = s.vertexShader.replace(
       '#include <skinning_vertex>',
       `#include <skinning_vertex>
@@ -193,7 +193,7 @@ export function skinnedOutlineMat(): THREE.MeshBasicMaterial {
       gl_Position = projectionMatrix * vec4(mvPosition.xyz + normalize(mvPosition.xyz) * 0.06, 1.0);`,
     );
   };
-  outlineMatCache = m;
+  m.customProgramCacheKey = () => 'dummy-outline';
   return m;
 }
 
@@ -378,44 +378,5 @@ export class Face {
 
   update(dt: number) {
     if (this.current === 'stun') for (let i = 0; i < 2; i++) this.spinEyes[i].rotation.z += dt * (i ? -9 : 9);
-  }
-}
-
-// ── 손자국: 볼 구면에 휘어 붙인다 ─────────────
-// 평면을 그대로 두면 둥근 머리 밖으로 떠 보인다. 맞을 때마다 꼭짓점을 구면에 다시 맞춘다(할당 없음)
-export class CheekPrint {
-  readonly pivot = new THREE.Object3D();
-  private base: Float32Array;
-  private geo: THREE.BufferGeometry;
-  private static Z = new THREE.Vector3(0, 0, 1);
-  private v = new THREE.Vector3();
-
-  constructor(
-    readonly mesh: THREE.Mesh,
-    private R: number,
-  ) {
-    this.geo = new THREE.PlaneGeometry(1, 1, 10, 10);
-    mesh.geometry.dispose();
-    mesh.geometry = this.geo;
-    this.base = (this.geo.getAttribute('position').array as Float32Array).slice();
-    mesh.position.set(0, 0, 0);
-    mesh.rotation.set(0, 0, 0);
-    mesh.scale.set(1, 1, 1);
-    mesh.frustumCulled = false;
-    this.pivot.add(mesh);
-  }
-
-  // dir: 머리 중심에서 볼 쪽 방향, size: 손자국 크기(m), roll: 돌림 각
-  place(dir: THREE.Vector3, size: number, roll: number) {
-    this.pivot.quaternion.setFromUnitVectors(CheekPrint.Z, this.v.copy(dir).normalize());
-    const pos = this.geo.getAttribute('position') as THREE.BufferAttribute;
-    const cs = Math.cos(roll), sn = Math.sin(roll);
-    const R = this.R;
-    for (let i = 0; i < pos.count; i++) {
-      const x = this.base[i * 3] * size, y = this.base[i * 3 + 1] * size;
-      this.v.set(x * cs - y * sn, x * sn + y * cs, R).normalize().multiplyScalar(R + 0.003);
-      pos.setXYZ(i, this.v.x, this.v.y, this.v.z);
-    }
-    pos.needsUpdate = true;
   }
 }

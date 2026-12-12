@@ -15,6 +15,8 @@ export interface ImpactInfo {
   dir: THREE.Vector3; // 타격 방향
   kind: ImpactKind;
   gore?: boolean; // 얼굴을 맞았을 때만 이빨·침·피
+  mouth?: THREE.Vector3; // 침·이빨이 튀어나오는 자리(없으면 point)
+  dust?: boolean; // 몸을 맞았을 때: 옷에서 먼지가 퍽
 }
 
 // 타격 세기 값 하나를 받아 연출 전부를 순서대로 실행한다.
@@ -81,11 +83,15 @@ export class Impact {
     const p = this.particles;
     const { point, dir, kind } = info;
     if (info.gore) {
+      const m = info.mouth ?? point;
       const n = Math.floor(s * 4.5);
-      if (n > 0 && s > 0.3) p.burst('tooth', point, dir, n, [3, 7], 0.6, [1.2, 2]);
-      p.burst('spit', point, dir, 4 + Math.floor(s * 14), [2, 6 + s * 4], 0.45, [0.4, 0.8]);
-      if (s > 0.3) p.burst('blood', point, dir, Math.floor(s * 12), [2, 5 + s * 3], 0.5, [0.6, 1.1], [0.7, 1.3]);
+      if (n > 0 && s > 0.3) p.burst('tooth', m, dir, n, [3, 7], 0.6, [1.2, 2]);
+      // 침: 굵은 방울 몇 개 + 잔 방울 여럿이 한 줄기로 뿜어져 나간다
+      p.burst('spit', m, dir, 2 + Math.floor(s * 4), [3, 5 + s * 5], 0.22, [0.45, 0.8], [1.1, 1.7]);
+      p.burst('spit', m, dir, 4 + Math.floor(s * 12), [2.5, 7 + s * 6], 0.38, [0.35, 0.7], [0.45, 0.9]);
+      if (s > 0.3) p.burst('blood', m, dir, Math.floor(s * 10), [2, 5 + s * 3], 0.4, [0.5, 1.0], [0.6, 1.3]);
     }
+    if (info.dust) p.burst('smoke', point, dir.clone().negate().lerp(this.up, 0.3).normalize(), 2 + Math.floor(s * 4), [0.8, 2.5], 0.7, [0.3, 0.5], [0.25, 0.45]);
     if (kind === 'slap' && s > 0.5) p.burst('star', point, this.up, 4 + Math.floor(s * 6), [2, 5], 1, [0.3, 0.5], [1, 1.6]);
     // 벽꿍 중·강 연기는 SmokeFx가 따로 낸다(단계별 고리·도넛·제트)
     if ((kind === 'wall' && s < tuning.walls.chipFrom) || kind === 'chain' || kind === 'floor') {
