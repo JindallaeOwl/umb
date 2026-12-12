@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bodyGeometry, skinnedOutlineMat, Face, CheekPrint, HEAD_R, HEAD_C, REST_ARM, REST_LEG, SHOULDER, HIP, ARM_LEN, LEG_LEN, type Expr } from './dummyModel';
 import { toonMesh, toonMat } from '../render/toon';
 import { createHandprint } from '../fx/decals';
 import { tuning } from '../debug/tuning';
@@ -29,6 +30,7 @@ interface PartDef {
   pivot: [number, number, number]; // 관절 위치(서 있는 자세, 발 기준)
   offset: [number, number, number]; // 관절에서 부위 중심까지
   parent: number; // 계층/관절 부모 (-1 = 없음)
+  rest?: number; // 몸을 만든 자세에서 관절의 z 회전(팔다리 벌림). offset은 이 회전 기준 국소 좌표
 }
 
 const PELVIS = 0;
@@ -39,15 +41,15 @@ const ARM_R = 4;
 const LEG_L = 5;
 const LEG_R = 6;
 
-// 허수아비는 +z 방향을 바라본다
+// 허수아비는 +z 방향을 바라본다. 충돌 모양은 외형(dummyModel.ts)을 대충 감싼다
 const PARTS: PartDef[] = [
-  { shape: 'box', size: [0.38, 0.24, 0.24], pivot: [0, 0.95, 0], offset: [0, 0, 0], parent: -1 },
-  { shape: 'box', size: [0.46, 0.52, 0.28], pivot: [0, 1.07, 0], offset: [0, 0.26, 0], parent: PELVIS },
-  { shape: 'box', size: [0.36, 0.36, 0.34], pivot: [0, 1.6, 0], offset: [0, 0.2, 0], parent: TORSO },
-  { shape: 'capsule', size: [0.085, 0.22], pivot: [0.31, 1.52, 0], offset: [0, -0.3, 0], parent: TORSO },
-  { shape: 'capsule', size: [0.085, 0.22], pivot: [-0.31, 1.52, 0], offset: [0, -0.3, 0], parent: TORSO },
-  { shape: 'capsule', size: [0.1, 0.28], pivot: [0.11, 0.86, 0], offset: [0, -0.4, 0], parent: PELVIS },
-  { shape: 'capsule', size: [0.1, 0.28], pivot: [-0.11, 0.86, 0], offset: [0, -0.4, 0], parent: PELVIS },
+  { shape: 'box', size: [0.34, 0.24, 0.25], pivot: [0, 0.92, 0], offset: [0, 0, 0], parent: -1 },
+  { shape: 'box', size: [0.4, 0.44, 0.28], pivot: [0, 1.0, 0], offset: [0, 0.2, 0], parent: PELVIS },
+  { shape: 'box', size: [0.4, 0.4, 0.4], pivot: [0, 1.48, 0], offset: [0, HEAD_C[1] - 1.48, 0], parent: TORSO },
+  { shape: 'capsule', size: [0.07, ARM_LEN / 2 - 0.05], pivot: [SHOULDER[0], SHOULDER[1], 0], offset: [0, -ARM_LEN / 2, 0], parent: TORSO, rest: REST_ARM },
+  { shape: 'capsule', size: [0.07, ARM_LEN / 2 - 0.05], pivot: [-SHOULDER[0], SHOULDER[1], 0], offset: [0, -ARM_LEN / 2, 0], parent: TORSO, rest: -REST_ARM },
+  { shape: 'capsule', size: [0.09, LEG_LEN / 2 - 0.08], pivot: [HIP[0], HIP[1], 0], offset: [0, -LEG_LEN / 2, 0], parent: PELVIS, rest: REST_LEG },
+  { shape: 'capsule', size: [0.09, LEG_LEN / 2 - 0.08], pivot: [-HIP[0], HIP[1], 0], offset: [0, -LEG_LEN / 2, 0], parent: PELVIS, rest: -REST_LEG },
 ];
 
 const CENTER_Y = 0.95; // 캡슐 중심 높이(발 기준)
@@ -55,7 +57,7 @@ const CENTER_Y = 0.95; // 캡슐 중심 높이(발 기준)
 interface Part {
   def: PartDef;
   pivot: THREE.Object3D; // 관절
-  mesh: THREE.Object3D; // 부위 본체
+  mesh: THREE.Bone; // 부위 뼈 (외형 메시 하나가 이 뼈들에 스킨으로 붙는다)
   body: RAPIER.RigidBody; // 래그돌용 강체 (평소엔 꺼져 있음)
   prevP: THREE.Vector3;
   currP: THREE.Vector3;
@@ -103,6 +105,8 @@ export class Dummy {
   private tiltVel = 0;
   private squash = 0;
   private handprint: THREE.Mesh;
+  private cheek: CheekPrint;
+  private face: Face;
   private handprintAge = 99;
   private stars: THREE.Group;
   private holdTarget = new THREE.Vector3();
@@ -149,16 +153,11 @@ export class Dummy {
       const pivot = new THREE.Object3D();
       const parentDef = def.parent >= 0 ? PARTS[def.parent] : null;
       pivot.position.set(...def.pivot).sub(parentDef ? new THREE.Vector3(...parentDef.pivot) : new THREE.Vector3()).multiplyScalar(k);
+      pivot.rotation.z = def.rest ?? 0; // 몸을 만든 자세로 뼈를 입힌다
       const parentObj = def.parent >= 0 ? this.parts[def.parent].pivot : this.bodyOffset;
       parentObj.add(pivot);
 
-      const geo =
-        def.shape === 'box'
-          ? new THREE.BoxGeometry(def.size[0] * k, def.size[1] * k, def.size[2] * k)
-          : new THREE.CapsuleGeometry(def.size[0] * k, def.size[1] * 2 * k, 3, 8);
-      const color = i === HEAD ? type.color : i === TORSO || i === PELVIS ? shade(type.color, 0.92) : shade(type.color, 0.85);
-      const mesh = new THREE.Group();
-      mesh.add(toonMesh(geo, color, { outline: 0.02 }));
+      const mesh = new THREE.Bone();
       mesh.position.set(...def.offset).multiplyScalar(k);
       pivot.add(mesh);
 
@@ -197,9 +196,25 @@ export class Dummy {
       w.createImpulseJoint(RAPIER.JointData.spherical(a1, a2), this.parts[def.parent].body, this.parts[i].body, true);
     });
 
-    this.buildFace();
+    // 외형: 이음새 없는 몸 하나 + 외곽선, 7개 뼈에 스킨
+    this.root.updateMatrixWorld(true);
+    const skeleton = new THREE.Skeleton(this.parts.map((p) => p.mesh));
+    const geo = bodyGeometry().clone();
+    geo.scale(k, k, k);
+    const body = new THREE.SkinnedMesh(geo, toonMat(type.color));
+    const outline = new THREE.SkinnedMesh(geo, skinnedOutlineMat());
+    for (const m of [body, outline]) {
+      m.frustumCulled = false; // 래그돌이면 뼈가 캡슐(root)에서 멀리 떨어진다
+      this.bodyOffset.add(m);
+      m.bind(skeleton);
+    }
+    body.castShadow = true;
+
+    this.face = new Face(k);
+    this.parts[HEAD].mesh.add(this.face.group);
     this.handprint = createHandprint();
-    this.parts[HEAD].mesh.add(this.handprint);
+    this.cheek = new CheekPrint(this.handprint, HEAD_R * k);
+    this.parts[HEAD].mesh.add(this.cheek.pivot);
     this.stars = this.buildStars();
     this.parts[HEAD].mesh.add(this.stars);
 
@@ -207,26 +222,16 @@ export class Dummy {
     this.syncCapsule(true);
   }
 
-  private buildFace() {
-    const k = this.k;
-    const head = this.parts[HEAD].mesh;
-    const face = mergeGeometries([
-      new THREE.BoxGeometry(0.05 * k, 0.08 * k, 0.02 * k).translate(-0.08 * k, 0.03 * k, 0.171 * k),
-      new THREE.BoxGeometry(0.05 * k, 0.08 * k, 0.02 * k).translate(0.08 * k, 0.03 * k, 0.171 * k),
-      new THREE.BoxGeometry(0.12 * k, 0.025 * k, 0.02 * k).translate(0, -0.09 * k, 0.171 * k),
-    ]);
-    head.add(new THREE.Mesh(face, toonMat(0x17171c)));
-  }
-
+  // 머리 위 별 3개를 한 메시로(드로우콜 절약)
   private buildStars() {
     const g = new THREE.Group();
-    const geo = new THREE.OctahedronGeometry(0.05 * this.k, 0);
+    const k = this.k;
+    const geos: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 3; i++) {
-      const m = toonMesh(geo, 0xffe14d, { outline: 0.012, cast: false });
       const a = (i / 3) * Math.PI * 2;
-      m.position.set(Math.cos(a) * 0.26 * this.k, 0.28 * this.k, Math.sin(a) * 0.26 * this.k);
-      g.add(m);
+      geos.push(new THREE.OctahedronGeometry(0.05 * k, 0).translate(Math.cos(a) * 0.27 * k, (HEAD_R + 0.08) * k, Math.sin(a) * 0.27 * k));
     }
+    g.add(toonMesh(mergeGeometries(geos), 0xffe14d, { outline: 0.012, cast: false }));
     g.visible = false;
     return g;
   }
@@ -288,9 +293,7 @@ export class Dummy {
       const side = local.x > 0 ? -1 : 1;
       const hp = this.handprint;
       const k = this.k;
-      hp.position.set(side * 0.095 * k, -0.07 * k, 0.172 * k);
-      hp.rotation.set(0, 0, side * 0.35 + rand(-0.25, 0.25));
-      hp.scale.setScalar((0.17 + strength * 0.07) * k);
+      this.cheek.place(_v2.set(side * 0.5, -0.32, 0.8), (0.17 + strength * 0.07) * k, side * 0.35 + rand(-0.25, 0.25));
       hp.visible = true;
       (hp.material as THREE.MeshBasicMaterial).opacity = 0.95;
       this.handprintAge = 0;
@@ -453,7 +456,7 @@ export class Dummy {
 
   private resetPose() {
     for (const p of this.parts) {
-      p.pivot.quaternion.identity();
+      p.pivot.rotation.set(0, 0, p.def.rest ?? 0);
       p.mesh.position.set(...p.def.offset).multiplyScalar(this.k);
       p.mesh.quaternion.identity();
     }
@@ -599,6 +602,8 @@ export class Dummy {
       if (mat.opacity <= 0) this.handprint.visible = false;
     }
     if (this.stars.visible) this.stars.rotation.y += dt * 5;
+    this.face.set(this.expression());
+    this.face.update(dt);
 
     if (this.state === 'ragdoll') {
       for (const p of this.parts) {
@@ -678,10 +683,10 @@ export class Dummy {
       if (this.state === 'stunned') {
         pose.headPitch = 0.3 + Math.sin(this.time * 3) * 0.1;
         pose.torsoPitch = 0.12;
-        pose.armOut = 0.2;
+        pose.armOut = 0.32;
         this.tilt += Math.sin(this.time * 2.5) * dt * 0.4;
       } else {
-        pose.armOut = 0.08 + Math.sin(this.time * 1.5) * 0.03;
+        pose.armOut = 0.12 + Math.sin(this.time * 1.5) * 0.02; // 곧게 내려오되 몸통에 파묻히지 않게
       }
       this.visualQ.slerp(target, 1 - Math.exp(-14 * dt));
     }
@@ -698,6 +703,16 @@ export class Dummy {
     head.mesh.scale.set(1 + sq * 0.25, 1 - sq * 0.2, 1 + sq * 0.15);
   }
 
+  // 상태 → 표정 (글자 대신 얼굴로 알린다)
+  private expression(): Expr {
+    const s = this.state;
+    if (s === 'flying' || s === 'ragdoll') return 'fly';
+    if (this.sinceHit < 0.3) return 'hit';
+    if (s === 'stunned' || (s === 'grabbed' && this.dazedGrab)) return 'stun';
+    if (s === 'grabbed') return 'grab';
+    return 'idle';
+  }
+
   private setMeshWorld(p: Part, pos: THREE.Vector3, quat: THREE.Quaternion) {
     p.mesh.matrixAutoUpdate = false;
     const parent = p.mesh.parent!;
@@ -708,8 +723,3 @@ export class Dummy {
   }
 }
 
-function shade(color: number, f: number) {
-  const c = new THREE.Color(color);
-  c.multiplyScalar(f);
-  return c.getHex();
-}
