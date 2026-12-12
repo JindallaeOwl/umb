@@ -168,7 +168,7 @@ export class SlapSystem {
       const at = this.strike(dm, strength, this.swingBack ? -1 : 1, DOWN_REACH);
       const imp = _fwd.clone().addScaledVector(swingDir, 0.6).normalize();
       dm.hitPart(at.part, imp.clone().multiplyScalar(60).setY(25), now);
-      this.d.impact.hit({ strength, point: at.point, dir: imp, kind: 'slap', gore: at.head, mouth: at.mouth, dust: !at.head });
+      this.d.impact.hit({ strength, point: at.point, dir: imp, kind: 'slap', gore: at.head, mouth: at.mouth, dust: !at.head, quick: true });
       this.d.onHit(0.25);
       return;
     }
@@ -178,7 +178,7 @@ export class SlapSystem {
       dm.react(strength, swingDir);
       dm.addStun(s.stunPerSlap);
       dm.knock(_fwd.clone().setY(0).normalize().multiplyScalar(s.quickKnockback).addScaledVector(swingDir, 1.2));
-      this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.7).addScaledVector(_fwd, 0.3).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, dust: !at.head });
+      this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.7).addScaledVector(_fwd, 0.3).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, dust: !at.head, quick: true });
       this.d.onHit(strength);
       return;
     }
@@ -193,7 +193,7 @@ export class SlapSystem {
       if (o.kind === 'prop') {
         const prop = this.d.props.get(o.id);
         prop.push(imp.multiplyScalar(30).setY(8));
-        this.d.impact.hit({ strength: 0.2, point: prop.position, dir: imp, kind: 'slap', gore: false });
+        this.d.impact.hit({ strength: 0.2, point: prop.position, dir: imp, kind: 'slap', gore: false, quick: true });
         done = true;
       }
       return !done;

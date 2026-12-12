@@ -17,6 +17,7 @@ export interface ImpactInfo {
   gore?: boolean; // 얼굴을 맞았을 때만 이빨·침·피
   mouth?: THREE.Vector3; // 침·이빨이 튀어나오는 자리(없으면 point)
   dust?: boolean; // 몸을 맞았을 때: 옷에서 먼지가 퍽
+  quick?: boolean; // 그냥 싸대기(멱살 잡고 차지한 게 아님): 히트스톱 없이 경쾌하게
 }
 
 // 타격 세기 값 하나를 받아 연출 전부를 순서대로 실행한다.
@@ -39,8 +40,9 @@ export class Impact {
     const isSlap = kind === 'slap';
 
     // 1. 히트스톱
-    if (fx.hitstop) {
-      const scale = isSlap ? 1 : kind === 'break' ? 0.15 : 0.55;
+    if (fx.hitstop && !(info.quick && !fx.quickHitstop)) {
+      // 멱살 잡고 차지한 싸대기(강공격)는 조금 더 길게 멈춘다
+      const scale = isSlap ? (info.quick ? 1 : fx.chargeHitstopMul) : kind === 'break' ? 0.15 : 0.55;
       const dur = lerp(fx.hitstopMin, fx.hitstopMax, s) * scale;
       if (dur > 0.012) this.loop.hitstop(dur);
     }

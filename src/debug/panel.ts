@@ -24,6 +24,8 @@ export function createPanel(stats: Stats, onReset: () => void) {
   const fx = gui.addFolder('fx');
   const f = tuning.fx;
   fx.add(f, 'hitstop');
+  fx.add(f, 'quickHitstop');
+  fx.add(f, 'chargeHitstopMul', 0.5, 3, 0.05);
   fx.add(f, 'hitstopMin', 0, 0.1, 0.005);
   fx.add(f, 'hitstopMax', 0, 0.4, 0.005);
   fx.add(f, 'impactFrame');
@@ -88,6 +90,9 @@ export function createPanel(stats: Stats, onReset: () => void) {
   dm.add(d, 'flightDamping', 0, 3, 0.05);
   dm.add(d, 'ragdollSpeed', 0.5, 10, 0.1);
   dm.add(d, 'ragdollTime', 0.5, 6, 0.1);
+  dm.add(d, 'recoverTime', 0.2, 1.5, 0.01);
+  dm.add(d, 'getUpCrouch', 0, 0.5, 0.01);
+  dm.add(d, 'getUpHop', 0, 1.5, 0.05);
   dm.add(d, 'maxRagdolls', 1, 12, 1);
   dm.add(d, 'grabHoldFresh', 0.2, 5, 0.1);
   dm.add(d, 'grabHoldDazed', 0.5, 10, 0.1);

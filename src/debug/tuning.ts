@@ -50,7 +50,9 @@ export const tuning = {
     flightDamping: 0.25,
     ragdollSpeed: 3.2,
     ragdollTime: 2.2,
-    recoverTime: 0.45,
+    recoverTime: 0.55, // 일어나기 전체 시간
+    getUpCrouch: 0.2, // 그중 바닥에서 눌리는 비율
+    getUpHop: 0.45, // 튀어 오르는 높이(m)
     maxRagdolls: 6,
     grabHoldFresh: 1.3, // 멀쩡한 적을 잡았을 때 빠져나가기까지 (초)
     grabHoldDazed: 4, // 얼얼한 적을 잡았을 때
@@ -109,6 +111,8 @@ export const tuning = {
   },
   fx: {
     hitstop: true,
+    quickHitstop: false, // 그냥 싸대기에도 히트스톱(끄면 멱살 잡고 차지한 싸대기에만)
+    chargeHitstopMul: 1.3, // 차지 싸대기 히트스톱 배율
     hitstopMin: 0.03,
     hitstopMax: 0.15,
     impactFrame: true,

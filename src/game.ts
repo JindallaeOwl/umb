@@ -89,6 +89,16 @@ export class Game {
       this.particles.burst('smoke', _pt, n, 10, [1, 3.5], 1, [0.35, 0.6], [0.7, 1.2]);
     };
     for (const d of this.dummies) {
+      // 일어나기: 튀어 오를 때 '뿅' + 바닥 먼지, 착지할 때 작은 '퍽' + 연기 고리
+      d.onGetUp = (pos, land) => {
+        if (land) {
+          this.sfx.thud(0.04, pos);
+          this.particles.smokeRing(pos, 8, 2.2);
+        } else {
+          this.sfx.pop(pos, 1.35, 0.4);
+          this.particles.burst('smoke', pos, _n.set(0, 1, 0), 5, [0.8, 2], 1, [0.3, 0.5], [0.5, 0.9]);
+        }
+      };
       d.onPoof = (pos, appear) => {
         this.sfx.pop(pos, appear ? 1.15 : 0.9, appear ? 0.8 : 0.6);
         this.particles.burst('smoke', pos, _n.set(0, 1, 0), appear ? 12 : 9, [1.5, 4], 1, [0.35, 0.6], [0.8, 1.4]);

@@ -79,6 +79,29 @@ const _o = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _q2 = new THREE.Quaternion();
+const _m3 = new THREE.Matrix4();
+const _m4 = new THREE.Matrix4();
+const _sm = new THREE.Matrix4();
+const _fm = new THREE.Matrix4();
+const _fp = new THREE.Vector3();
+const _fq = new THREE.Quaternion();
+const _sc = new THREE.Vector3();
+const IDLE_ARM = 0.12; // 평소 팔 벌림(라디안)
+
+const smooth = (x: number) => x * x * (3 - 2 * x);
+// 열쇠 값 [시각, 값] 사이를 부드럽게(끝에서 멈칫하지 않는 코사인) 잇는다
+function keyed(t: number, keys: [number, number][]) {
+  if (t <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) {
+    const [t1, v1] = keys[i];
+    if (t <= t1) {
+      const [t0, v0] = keys[i - 1];
+      const x = t1 > t0 ? (t - t0) / (t1 - t0) : 1;
+      return v0 + (v1 - v0) * (0.5 - 0.5 * Math.cos(Math.PI * x));
+    }
+  }
+  return keys[keys.length - 1][1];
+}
 const _q3 = new THREE.Quaternion();
 const _X = new THREE.Vector3(1, 0, 0);
 
@@ -130,6 +153,22 @@ export class Dummy {
   private face: Face;
   private stars: THREE.Group;
   private holdTarget = new THREE.Vector3();
+  // 일어나기: 누운 틀·선 틀과 틀 기준 부위 자세
+  private gu = {
+    lieP: new THREE.Vector3(),
+    lieQ: new THREE.Quaternion(),
+    lieLP: PARTS.map(() => new THREE.Vector3()),
+    lieLQ: PARTS.map(() => new THREE.Quaternion()),
+    spreadP: PARTS.map(() => new THREE.Vector3()),
+    spreadQ: PARTS.map(() => new THREE.Quaternion()),
+    standP: PARTS.map(() => new THREE.Vector3()),
+    standQ: PARTS.map(() => new THREE.Quaternion()),
+    t: 0, // 렌더 시간 기준 진행(고정 스텝 단위로 끊기지 않게)
+    popped: false,
+    landed: false,
+  };
+  /** 일어날 때: 튀어 오르는 순간(land=false), 착지하는 순간(land=true) — 연기·소리용 */
+  onGetUp?: (pos: THREE.Vector3, land: boolean) => void;
   private carryP = new THREE.Vector3(); // 축 늘어져 잡혔을 때 몸통 위치(손을 부드럽게 따라간다)
   private carryQ = new THREE.Quaternion();
   readonly preVel = new THREE.Vector3();
@@ -600,13 +639,47 @@ export class Dummy {
       p.blendFromP.copy(p.currP);
       p.blendFromQ.copy(p.currQ);
       p.body.setEnabled(false);
+      p.mesh.matrixAutoUpdate = true;
     }
     this.syncCapsule(true);
     this.root.position.copy(this.currC);
-    this.root.quaternion.setFromAxisAngle(UP, this.yaw);
-    this.visualQ.copy(this.root.quaternion);
+    this.root.quaternion.identity();
     this.resetPose();
     this.root.updateMatrixWorld(true);
+
+    // 선 자세에서 각 부위가 몸(root) 기준으로 어디 있는지: 공중에서 팔다리 벌린 자세, 착지 후 평소 자세
+    _m2.copy(this.root.matrixWorld).invert();
+    this.parts.forEach((p, i) => {
+      _m.multiplyMatrices(_m2, p.mesh.matrixWorld).decompose(this.gu.spreadP[i], this.gu.spreadQ[i], _sc);
+    });
+    this.idlePivots();
+    this.root.updateMatrixWorld(true);
+    this.parts.forEach((p, i) => {
+      _m.multiplyMatrices(_m2, p.mesh.matrixWorld).decompose(this.gu.standP[i], this.gu.standQ[i], _sc);
+    });
+    // 누운 몸의 틀: 몸통이 선 자세의 몸통 자리에 오도록 거꾸로 맞춘 몸 전체 위치·회전
+    const T = this.parts[TORSO];
+    _m.compose(T.blendFromP, T.blendFromQ, _s);
+    _m3.compose(this.gu.standP[TORSO], this.gu.standQ[TORSO], _s).invert();
+    _m.multiply(_m3);
+    _m.decompose(this.gu.lieP, this.gu.lieQ, _sc);
+    // 누운 자세에서 각 부위가 그 틀 기준으로 어디 있는지
+    _m2.copy(_m).invert();
+    this.parts.forEach((p, i) => {
+      _m3.compose(p.blendFromP, p.blendFromQ, _s);
+      _m3.premultiply(_m2).decompose(this.gu.lieLP[i], this.gu.lieLQ[i], _sc);
+    });
+    // 선 방향: 누운 틀의 머리 쪽을 위로 세웠을 때 가장 적게 도는 방향
+    _v.set(0, 1, 0).applyQuaternion(this.gu.lieQ);
+    _q.setFromUnitVectors(_v, UP).multiply(this.gu.lieQ);
+    _v.set(0, 0, 1).applyQuaternion(_q);
+    this.yaw = Math.atan2(_v.x, _v.z);
+    this.root.quaternion.setFromAxisAngle(UP, this.yaw);
+    this.visualQ.copy(this.root.quaternion);
+    this.root.updateMatrixWorld(true);
+    this.gu.t = 0;
+    this.gu.popped = false;
+    this.gu.landed = false;
     this.setState('recovering');
   }
 
@@ -766,7 +839,6 @@ export class Dummy {
   // ── 렌더 ─────────────────────────────────
   render(alpha: number, dt: number) {
     this.time += dt;
-    const k = this.k;
     const head = this.parts[HEAD];
 
     this.marks.update(dt);
@@ -784,19 +856,7 @@ export class Dummy {
     }
 
     if (this.state === 'recovering') {
-      const t = clamp(this.stateTime / tuning.dummy.recoverTime, 0, 1);
-      const e = t * t * (3 - 2 * t);
-      for (const p of this.parts) {
-        p.mesh.matrixAutoUpdate = true;
-        p.mesh.position.set(...p.def.offset).multiplyScalar(k);
-        p.mesh.quaternion.identity();
-        p.mesh.updateMatrixWorld(true);
-        p.mesh.getWorldPosition(_v2);
-        p.mesh.getWorldQuaternion(_q);
-        _v.lerpVectors(p.blendFromP, _v2, e);
-        const q2 = p.blendFromQ.clone().slerp(_q, e);
-        this.setMeshWorld(p, _v, q2);
-      }
+      this.renderGetUp(dt);
       return;
     }
 
@@ -855,7 +915,7 @@ export class Dummy {
         pose.armOut = 0.32;
         this.tilt += Math.sin(this.time * 2.5) * dt * 0.4;
       } else {
-        pose.armOut = 0.12 + Math.sin(this.time * 1.5) * 0.02; // 곧게 내려오되 몸통에 파묻히지 않게
+        pose.armOut = IDLE_ARM + Math.sin(this.time * 1.5) * 0.02; // 곧게 내려오되 몸통에 파묻히지 않게
       }
       this.visualQ.slerp(target, 1 - Math.exp(-14 * dt));
     }
@@ -872,11 +932,84 @@ export class Dummy {
     head.mesh.scale.set(1 + sq * 0.25, 1 - sq * 0.2, 1 + sq * 0.15);
   }
 
+  // ── 일어나기: 카툰식 '뿅' ─────────────────────
+  // 누운 채 납작하게 눌렸다가 → 늘어나며 튀어 올라 공중에서 선 자세가 되고 → 착지하며 찌그러졌다 돌아온다.
+  // 몸 전체를 한 틀로 움직이고 부위 자세는 그 틀 안에서만 바꾼다(부위가 바닥·몸통을 뚫고 미끄러지지 않게)
+  private renderGetUp(dt: number) {
+    const D = tuning.dummy;
+    const g = this.gu;
+    g.t = Math.min(1, g.t + dt / D.recoverTime);
+    const t = g.t;
+    const A = D.getUpCrouch; // 눌리는 구간 끝 = 뛰어오르는 순간
+    const B = 0.7; // 착지 순간
+    const u = clamp((t - A) / (B - A), 0, 1); // 공중 진행
+    const k = this.k;
+
+    // 틀 위치·회전: 누운 자리 → 선 자리. 높이는 포물선(뛰어오르는 순간부터 속도가 붙는다)
+    const m = smooth(u);
+    _fp.lerpVectors(g.lieP, this.currC, m);
+    _fp.y = g.lieP.y + (this.currC.y - g.lieP.y) * smooth(Math.min(1, u * 1.6)) + D.getUpHop * k * Math.sin(Math.PI * u);
+    _fq.slerpQuaternions(g.lieQ, this.root.quaternion, smooth(Math.min(1, u * 1.25)));
+    _fm.compose(_fp, _fq, _s);
+
+    // 세로 늘이기·찌그러뜨리기: 열쇠 값 사이를 부드럽게 잇는다(구간 경계에서 튀지 않게)
+    const sy = keyed(t, [
+      [0, 1],
+      [A, 0.72], // 바닥에서 납작하게 모았다가
+      [A + 0.1, 1.22], // 늘어나며 튀어 오르고
+      [B - 0.06, 1.0],
+      [B + 0.08, 0.8], // 착지하며 찌그러졌다가
+      [0.9, 1.04],
+      [1, 1],
+    ]);
+    const sxz = 1 / Math.sqrt(sy);
+    // 기준점은 발 높이(누워 있을 땐 바닥): 바닥에서 위로 눌리고 늘어난다. 끊김 없이 이어지는 값
+    const pivotY = Math.max(0, _fp.y - CENTER_Y * k);
+    _sm.makeTranslation(_fp.x, pivotY, _fp.z)
+      .multiply(_m3.makeScale(sxz, sy, sxz))
+      .multiply(_m4.makeTranslation(-_fp.x, -pivotY, -_fp.z))
+      .multiply(_fm);
+
+    // 부위 자세: 누운 자세 → (공중) 팔다리 벌린 자세 → (착지하며) 평소 자세
+    const a = smooth(clamp(u / 0.6, 0, 1));
+    const b = smooth(clamp((t - (B - 0.1)) / (1 - (B - 0.1)), 0, 1));
+    this.parts.forEach((p, i) => {
+      _v.lerpVectors(g.lieLP[i], g.spreadP[i], a).lerp(g.standP[i], b);
+      _q.slerpQuaternions(g.lieLQ[i], g.spreadQ[i], a).slerp(g.standQ[i], b);
+      _m.compose(_v, _q, _s).premultiply(_sm);
+      p.mesh.matrixAutoUpdate = false;
+      const parent = p.mesh.parent!;
+      parent.updateWorldMatrix(true, false);
+      p.mesh.matrix.multiplyMatrices(_m2.copy(parent.matrixWorld).invert(), _m);
+    });
+
+    if (!g.popped && t >= A) {
+      g.popped = true;
+      this.onGetUp?.(_v.set(g.lieP.x, 0.05, g.lieP.z), false);
+    }
+    if (!g.landed && t >= B) {
+      g.landed = true;
+      this.onGetUp?.(_v.set(this.currC.x, 0.05, this.currC.z), true);
+    }
+  }
+
+  // 평소 서 있는 자세의 관절 각(render의 기본 자세와 같아야 일어난 뒤 자세가 튀지 않는다)
+  private idlePivots() {
+    const P = this.parts;
+    P[TORSO].pivot.rotation.set(0, 0, 0);
+    P[HEAD].pivot.rotation.set(0, 0, 0);
+    P[ARM_L].pivot.rotation.set(0, 0, IDLE_ARM);
+    P[ARM_R].pivot.rotation.set(0, 0, -IDLE_ARM);
+    P[LEG_L].pivot.rotation.set(0, 0, 0.04);
+    P[LEG_R].pivot.rotation.set(0, 0, -0.04);
+  }
+
   // 상태 → 표정 (글자 대신 얼굴로 알린다)
   private expression(): Expr {
     const s = this.state;
     if (s === 'flying') return 'fly';
     if (this.sinceHit < 0.3) return 'hit';
+    if (s === 'recovering' && !this.gu.landed) return 'hit'; // 끙차: 질끈 감고 튀어 오른다
     if (s === 'ragdoll' || s === 'carried') return 'fly';
     if (s === 'stunned' || (s === 'grabbed' && this.dazedGrab)) return 'stun';
     if (s === 'grabbed') return 'grab';
