@@ -129,7 +129,11 @@ export function createPanel(stats: Stats, onReset: () => void) {
   const w = tuning.walls;
   wa.add(w, 'chipFrom', 0, 1, 0.05);
   wa.add(w, 'breakFrom', 0, 1, 0.05);
-  wa.add(w, 'breakRadius', 0, 2, 0.05);
+  wa.add(w, 'breakRadius', 0.3, 3, 0.05);
+  wa.add(w, 'holeJag', 0, 0.8, 0.05);
+  wa.add(w, 'archHold', 0, 4, 1);
+  wa.add(w, 'collapseMin', 0, 6, 0.1);
+  wa.add(w, 'collapseDelay', 0, 0.3, 0.01);
   wa.add(w, 'breakKeep', 0, 1, 0.05);
   wa.add(w, 'pieceSpeed', 0, 2, 0.05);
   wa.add(w, 'restoreTime', 1, 15, 0.5);

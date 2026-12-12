@@ -88,7 +88,11 @@ export const tuning = {
   walls: {
     chipFrom: 0.3, // 이 세기부터 표면이 깨져 돌 조각이 튄다
     breakFrom: 0.7, // 이 세기부터 벽을 뚫는다
-    breakRadius: 0.9, // 맞은 자리에서 이 반경(m)에 걸친 패널까지 같이 부서진다
+    breakRadius: 1.5, // 구멍 반지름(m). 세게 맞을수록 조금 더 커진다
+    holeJag: 0.35, // 구멍 테두리가 들쭉날쭉한 정도
+    archHold: 0, // 받침 없이 옆으로 몇 조각까지 버티나(클수록 아치가 잘 버팀)
+    collapseMin: 1.2, // 뚫기 시작하는 세기일 때 구멍 위로 무너지는 높이(m). 아주 세면 꼭대기까지
+    collapseDelay: 0.05, // 무너질 때 높이 1m마다 늦게 떨어지는 시간(아래부터 우르르)
     breakKeep: 0.7, // 벽을 뚫고 나서 남는 비행 속도 비율
     pieceSpeed: 1, // 벽 조각이 날아가는 세기
     restoreTime: 4, // 구멍이 다시 메워지기까지 (초)

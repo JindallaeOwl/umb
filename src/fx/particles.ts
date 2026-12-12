@@ -4,7 +4,7 @@ import { rand } from '../core/pool';
 import { smokeGeometry, smokeMaterial, syncSmokeUniforms } from './smoke';
 import { tuning } from '../debug/tuning';
 
-export type ParticleKind = 'tooth' | 'spit' | 'blood' | 'smoke' | 'chip' | 'star' | 'rubble';
+export type ParticleKind = 'tooth' | 'spit' | 'blood' | 'smoke' | 'chip' | 'star' | 'rubble' | 'grit';
 
 interface KindDef {
   geo: THREE.BufferGeometry;
@@ -18,6 +18,33 @@ interface KindDef {
   smoke?: boolean; // 카툰 연기: 뿅 부풀고 침식 디졸브로 사라짐
   trail?: boolean; // 빠르게 날 때 연기 꼬리를 남긴다
   drop?: { emissive: number; outline: number; stretch: number }; // 물방울: 날아가는 방향으로 늘어나고 외곽선·반짝이
+  vary?: number; // 조각마다 가로·세로·두께 비율을 ±이만큼 다르게(한 모양으로 납작·길쭉·뭉툭한 돌덩이)
+  tint?: [number, number]; // 조각마다 밝기를 이 범위에서 다르게
+  floorR?: number; // 모양 반지름: 바닥에 이만큼 띄워 반쯤 파묻히지 않게
+  fadeOut?: number; // 마지막 이 초 동안 부드럽게 오므라들어 사라진다(뚝 꺼지지 않게)
+}
+
+// ── 돌덩이 ─────────────────────────────────
+// 다면체의 꼭짓점을 제각각 안팎으로 밀어 깎인 돌처럼. 면마다 평평한 법선(툰 명암이 면 단위로 갈린다).
+// 같은 자리 꼭짓점은 같은 만큼 밀어야 면이 갈라지지 않는다
+function rockGeometry(r: number, base: 'dodeca' | 'octa', seed: number): THREE.BufferGeometry {
+  const g = base === 'dodeca' ? new THREE.DodecahedronGeometry(1, 0) : new THREE.OctahedronGeometry(1, 0);
+  const pos = g.getAttribute('position');
+  const jit = new Map<string, number>();
+  let st = seed;
+  const R = () => (st = (st * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const key = `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
+    let j = jit.get(key);
+    if (j === undefined) {
+      j = 0.72 + R() * 0.45;
+      jit.set(key, j);
+    }
+    pos.setXYZ(i, x * j * r, y * j * r, z * j * r);
+  }
+  g.computeVertexNormals();
+  return g;
 }
 
 // ── 카툰 물방울 ─────────────────────────────
@@ -76,7 +103,9 @@ const DEFS: Record<ParticleKind, KindDef> = {
   blood: { geo: dropGeometry(0.019), color: 0xd8262e, max: 160, gravity: 16, drag: 0.8, bounce: -1, grow: -0.2, drop: { emissive: 0x3a0508, outline: 0.0055, stretch: 0.2 } },
   smoke: { geo: smokeGeometry(), color: 0xf3ead8, max: 192, gravity: -0.6, drag: 3.5, bounce: 0.1, grow: 0.5, spin: 0.12, smoke: true },
   chip: { geo: new THREE.BoxGeometry(0.09, 0.03, 0.05), color: 0xd9a05b, max: 140, gravity: 18, drag: 0.6, bounce: 0.3, grow: 0 },
-  rubble: { geo: new THREE.BoxGeometry(0.2, 0.15, 0.17), color: 0x5f8f9c, max: 90, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true },
+  rubble: { geo: rockGeometry(0.11, 'dodeca', 11), color: 0x5f8f9c, max: 90, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true, vary: 0.45, tint: [0.78, 1.1], floorR: 0.11, fadeOut: 0.6 },
+  // 아주 작은 부스러기(3~6cm): 돌 조각 사이 크기를 메운다. 꼬리 없음
+  grit: { geo: rockGeometry(0.035, 'octa', 5), color: 0x6a97a3, max: 300, gravity: 20, drag: 0.5, bounce: 0.3, grow: 0, vary: 0.45, tint: [0.7, 1.15], floorR: 0.035, fadeOut: 0.9 },
   star: { geo: new THREE.OctahedronGeometry(0.06, 0), color: 0xffe14d, max: 40, gravity: 0, drag: 2.5, bounce: 0, grow: -1 },
 };
 
@@ -108,6 +137,7 @@ class Group {
   private v0: Float32Array; // 처음 속력 (소용돌이는 빠를 때만 돈다)
   private trailT: Float32Array;
   private low: Uint8Array;
+  private aspect: Float32Array | null = null;
   live = 0; // 지금 살아 있는 개수
   private dis: THREE.InstancedBufferAttribute | null = null;
   private next = 0;
@@ -149,6 +179,11 @@ class Group {
       for (let i = 0; i < n; i++) this.mesh.setColorAt(i, _white);
       this.mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
     }
+    if (def.tint) {
+      for (let i = 0; i < n; i++) this.mesh.setColorAt(i, _white);
+      this.mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    }
+    if (def.vary) this.aspect = new Float32Array(n * 3).fill(1);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -225,8 +260,15 @@ class Group {
     this.v0[i] = Math.max(0.01, v.length());
     this.trailT[i] = 0;
     this.low[i] = o?.low ? 1 : 0;
+    if (this.aspect) {
+      const v = this.def.vary!;
+      this.aspect[k] = 1 + rand(-v, v);
+      this.aspect[k + 1] = 1 + rand(-v, v);
+      this.aspect[k + 2] = 1 + rand(-v, v);
+    }
     if (this.mesh.instanceColor) {
-      const b = o?.bright ?? 1;
+      const t = this.def.tint;
+      const b = o?.bright ?? (t ? rand(t[0], t[1]) : 1);
       this.c.setRGB(b, b, b);
       this.mesh.setColorAt(i, this.c);
       this.mesh.instanceColor.needsUpdate = true;
@@ -279,7 +321,7 @@ class Group {
       this.pos[k + 1] += this.vel[k + 1] * dt;
       this.pos[k + 2] += this.vel[k + 2] * dt;
       // 연기는 몸통이 바닥에 반쯤 파묻히지 않게 조금 띄운다
-      const floor = this.dis ? 0.15 * this.size[i] : 0.02;
+      const floor = this.dis ? 0.15 * this.size[i] : d.floorR ? d.floorR * this.size[i] * 0.75 : 0.02;
       if (this.pos[k + 1] < floor && this.vel[k + 1] < 0) {
         if (d.bounce < 0) {
           this.p.set(this.pos[k], 0, this.pos[k + 2]);
@@ -310,6 +352,10 @@ class Group {
       this.rot[k + 2] += this.spin[k + 2] * dt;
       const t = 1 - this.life[i] / this.maxLife[i];
       let sc = this.size[i] * Math.max(0.001, 1 + d.grow * t);
+      if (d.fadeOut && this.life[i] < d.fadeOut) {
+        const u = this.life[i] / d.fadeOut; // 1 → 0
+        sc *= u * u * (3 - 2 * u);
+      }
       if (this.dis) {
         // 뿅 하고 순식간에 부풀었다가(살짝 넘쳤다 돌아옴) 천천히 더 퍼지며 깎여 나간다
         const pt = this.popT[i] < 0 ? S.popTime : this.popT[i];
@@ -333,7 +379,8 @@ class Group {
       } else {
         this.e.set(this.rot[k], this.rot[k + 1], this.rot[k + 2]);
         this.q.setFromEuler(this.e);
-        this.s.setScalar(sc);
+        if (this.aspect) this.s.set(sc * this.aspect[k], sc * this.aspect[k + 1], sc * this.aspect[k + 2]);
+        else this.s.setScalar(sc);
       }
       this.m.compose(this.p, this.q, this.s);
       this.mesh.setMatrixAt(i, this.m);
@@ -378,6 +425,7 @@ export class Particles {
       chip: new Group(scene, DEFS.chip),
       star: new Group(scene, DEFS.star),
       rubble: new Group(scene, DEFS.rubble),
+      grit: new Group(scene, DEFS.grit),
     };
     this.groups.rubble.onTrail = (p) => this.trailPuff(p, 1);
   }

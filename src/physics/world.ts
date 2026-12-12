@@ -10,22 +10,26 @@ export const G = {
   RAGDOLL: 1 << 3,
   PROP: 1 << 4,
   DEBRIS: 1 << 5,
+  WALL: 1 << 6, // 붙어 있는 벽 조각(고정물과 같지만, 무너지는 조각이 벽만 통과하고 바닥에는 닿게 따로 둔다)
 } as const;
+
+const SOLID = G.STATIC | G.WALL; // 고정물 + 벽 조각
 
 export const groups = (member: number, filter: number) => (member << 16) | filter;
 
 export const GROUPS = {
   static: groups(G.STATIC, 0xffff),
-  player: groups(G.PLAYER, G.STATIC | G.DUMMY | G.PROP),
-  dummy: groups(G.DUMMY, G.STATIC | G.DUMMY | G.PLAYER | G.PROP | G.RAGDOLL),
-  dummyHeld: groups(G.DUMMY, G.STATIC | G.PROP | G.RAGDOLL),
+  wall: groups(G.WALL, 0xffff),
+  player: groups(G.PLAYER, SOLID | G.DUMMY | G.PROP),
+  dummy: groups(G.DUMMY, SOLID | G.DUMMY | G.PLAYER | G.PROP | G.RAGDOLL),
+  dummyHeld: groups(G.DUMMY, SOLID | G.PROP | G.RAGDOLL),
   // 래그돌끼리도 부딪힌다(팔이 몸통을 뚫지 않게). 관절로 바로 이어진 부위끼리는 관절에서 접촉을 끈다
-  ragdoll: groups(G.RAGDOLL, G.STATIC | G.PROP | G.DEBRIS | G.DUMMY | G.RAGDOLL),
-  prop: groups(G.PROP, G.STATIC | G.PLAYER | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS),
-  propHeld: groups(G.PROP, G.STATIC | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS), // 손에 든 사물은 플레이어 몸에 걸리지 않게
-  wallsOnly: groups(0xffff, G.STATIC), // 벽·고정물만 찾는 질의용
+  ragdoll: groups(G.RAGDOLL, SOLID | G.PROP | G.DEBRIS | G.DUMMY | G.RAGDOLL),
+  prop: groups(G.PROP, SOLID | G.PLAYER | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS),
+  propHeld: groups(G.PROP, SOLID | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS), // 손에 든 사물은 플레이어 몸에 걸리지 않게
+  wallsOnly: groups(0xffff, SOLID), // 벽·고정물만 찾는 질의용
   occupy: groups(0xffff, G.PLAYER | G.DUMMY | G.RAGDOLL | G.PROP), // 자리가 비었는지 보는 질의용
-  debris: groups(G.DEBRIS, G.STATIC | G.PROP | G.RAGDOLL | G.DEBRIS),
+  debris: groups(G.DEBRIS, SOLID | G.PROP | G.RAGDOLL | G.DEBRIS),
 };
 
 export type Owner =

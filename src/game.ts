@@ -5,7 +5,7 @@ import { clamp, rand } from './core/pool';
 import { Graphics } from './render/renderer';
 import { Physics, type Owner } from './physics/world';
 import { buildArena, ARENA_HALF } from './world/arena';
-import { Walls, WALL_COLOR, BAND_COLOR, WALL_T } from './world/walls';
+import { Walls, WALL_COLOR, BAND_COLOR, WALL_T, WALL_H } from './world/walls';
 import { Props, type Prop } from './world/props';
 import { Field } from './world/field';
 import { Dummy, DUMMY_TYPES } from './enemy/dummy';
@@ -25,6 +25,8 @@ const _n = new THREE.Vector3();
 const _pt = new THREE.Vector3();
 const _clipLo = new THREE.Vector3();
 const _clipHi = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _wallHe = { x: WALL_T / 2, y: 0, z: WALL_T / 2 };
 
 export class Game {
   private gfx: Graphics;
@@ -52,6 +54,9 @@ export class Game {
   private statT = 0;
   private statFrames = 0;
   private lastFov = 0;
+  private lastPop = -1;
+  private lastLand = -1;
+  private wallHitAt = [-9, -9, -9]; // 허수아비마다 마지막 벽꿍 시각(한 번에 여러 조각에 닿아도 한 번만)
 
   constructor(container: HTMLElement) {
     this.gfx = new Graphics(container);
@@ -83,10 +88,32 @@ export class Game {
     this.walls.onTrail = (p) => this.particles.trailPuff(p, 1.3);
     this.impact = new Impact(this.loop, this.gfx, this.cam, this.particles, this.sfx);
     // 구멍이 메워지는 '뿅', 허수아비가 사라지고 다시 서는 '뿅'
-    this.walls.onRestore = (pos, n) => {
-      this.sfx.pop(pos, rand(0.85, 1.05));
+    // 조각이 하나씩 메워질 때마다 작은 '뽁', 무리의 마지막 조각에서 큰 '뿅'
+    this.walls.onRestore = (pos, n, last) => {
       _pt.copy(pos).addScaledVector(n, 0.6);
-      this.particles.burst('smoke', _pt, n, 10, [1, 3.5], 1, [0.35, 0.6], [0.7, 1.2]);
+      if (last) {
+        this.sfx.pop(pos, rand(0.85, 1.05));
+        this.particles.burst('smoke', _pt, n, 10, [1, 3.5], 1, [0.35, 0.6], [0.7, 1.2]);
+        return;
+      }
+      if (this.now - this.lastPop > 0.06) {
+        this.lastPop = this.now;
+        this.sfx.pop(pos, rand(1.15, 1.4), 0.35);
+      }
+      this.particles.burst('smoke', _pt, n, 2, [0.8, 2], 1, [0.25, 0.4], [0.4, 0.7]);
+    };
+    // 무너진 조각이 바닥에 쿵: 돌덩이 소리 + 먼지 + 부스러기
+    this.walls.onLand = (pos, speed) => {
+      const s = clamp(speed / 16, 0, 1);
+      if (this.now - this.lastLand > 0.05) {
+        this.lastLand = this.now;
+        this.sfx.rubble(s, pos);
+      }
+      _pt.copy(pos);
+      _pt.y = Math.max(0.15, _pt.y - 0.4);
+      this.particles.burst('smoke', _pt, _n.set(0, 1, 0), 2 + Math.floor(s * 3), [0.8, 2.2], 1, [0.3, 0.5], [0.5, 0.9 + s * 0.4]);
+      if (s > 0.3) this.particles.burst('rubble', _pt, _n, 2 + Math.floor(s * 3), [1.5, 4], 0.9, [0.6, 1.1], [0.4, 0.8]);
+      this.particles.burst('grit', _pt, _n, 3 + Math.floor(s * 8), [1.5, 4.5], 1, [1.8, 3], [0.6, 1.3]);
     };
     for (const d of this.dummies) {
       // 일어나기: 튀어 오를 때 '뿅' + 바닥 먼지, 착지할 때 작은 '퍽' + 연기 고리
@@ -171,6 +198,38 @@ export class Game {
     for (const d of this.dummies) d.postStep(dt, this.now, ragdolls);
     this.props.step(dt);
     this.walls.step(dt);
+    this.rubbleBonk();
+  }
+
+  // 떨어지는 벽 조각이 서 있는 허수아비 머리에 쿵: 얼얼(별) + 휘청. 조각은 튕겨 나간다(플레이어는 그냥 통과)
+  private rubbleBonk() {
+    for (const c of this.walls.cells) {
+      if (c.state !== 'free' || c.bonked) continue;
+      const v = c.body.linvel();
+      if (v.y > -3) continue;
+      for (const d of this.dummies) {
+        if (d.state !== 'idle' && d.state !== 'stunned') continue;
+        const k = d.k;
+        const ctr = d.center;
+        const dx = c.currP.x - ctr.x;
+        const dz = c.currP.z - ctr.z;
+        const above = c.currP.y - ctr.y;
+        if (dx * dx + dz * dz > (0.3 * k + 0.45) ** 2 || above < 0.3 * k || above > 0.95 * k + 0.5) continue;
+        c.bonked = true;
+        const s = clamp(-v.y / 12, 0.25, 1);
+        _n.set(dx, 0, dz);
+        if (_n.lengthSq() < 1e-4) _n.set(rand(-1, 1), 0, rand(-1, 1));
+        _n.normalize();
+        d.react(s, _n.clone().negate());
+        d.addStun(d.type.stunMax);
+        c.body.setLinvel({ x: v.x * 0.3 + _n.x * 2.5, y: -v.y * 0.35, z: v.z * 0.3 + _n.z * 2.5 }, true);
+        d.headWorld(_pt);
+        this.sfx.thud(0.15 + s * 0.3, _pt);
+        this.particles.burst('star', _pt, _n.set(0, 1, 0), 4 + Math.floor(s * 4), [2, 4], 1, [0.3, 0.5], [0.8, 1.3]);
+        this.cam.addTrauma(0.05 + s * 0.08);
+        break;
+      }
+    }
   }
 
   private onCollision(h1: number, h2: number) {
@@ -252,6 +311,11 @@ export class Game {
       if (!found) _n.copy(dir).negate();
       const into = -v.dot(_n);
       if (into < c.wallSpeed) return;
+      // 벽은 조각이 촘촘해서 한 번에 여러 조각에 닿는다 → 처음 것만
+      if (other.kind === 'wall') {
+        if (this.now - this.wallHitAt[d.id] < 0.1) return;
+        this.wallHitAt[d.id] = this.now;
+      }
       const s = clamp(into / 32, 0, 1);
       const isFloor = _n.y > 0.7;
       _pt.copy(d.center).addScaledVector(_n, -d.reach(_n)); // 누워 날아가면(총알) 머리 끝이 닿은 자리
@@ -261,9 +325,13 @@ export class Game {
       if (other.kind === 'wall') {
         // 3단계: 세면 뚫고 나간다
         if (s >= W.breakFrom) {
-          for (const p of this.walls.smash(other.id, _pt, v)) this.decals.hideCracksIn(p.pos, 1);
+          // 날아온 몸이 지나갈 자리(벽면 기준 반폭)는 꼭 비운다
+          const halfU = d.reach(this.walls.tangent(other.id)) + 0.1;
+          const halfY = d.reach(_up) + 0.1;
+          for (const cell of this.walls.smash(other.id, _pt, v, s, d.center, halfU, halfY)) this.decals.hideCracksIn(cell.rest, cell.rad * 0.7);
           d.setFlightVelocity(v.clone().multiplyScalar(W.breakKeep));
           this.particles.burst('rubble', _pt, dir, 10 + Math.floor(s * 8), [3, 9], 0.9, [1.2, 2], [0.8, 1.6]);
+          this.particles.burst('grit', _pt, dir, 25 + Math.floor(s * 20), [3, 12], 1.1, [2.5, 4.5], [0.6, 1.5]);
           this.smokeFx.breach(_pt, _n, dir, WALL_T);
           this.impact.hit({ strength: s, point: _pt.clone(), dir, kind: 'wall' });
           return;
@@ -272,6 +340,7 @@ export class Game {
         if (s >= W.chipFrom) {
           const k = (s - W.chipFrom) / Math.max(0.01, W.breakFrom - W.chipFrom);
           this.particles.burst('rubble', _pt, _n, 4 + Math.floor(k * 8), [2, 5 + k * 3], 0.8, [1, 1.6], [0.6, 1.2 + k * 0.4]);
+          this.particles.burst('grit', _pt, _n, 8 + Math.floor(k * 14), [2, 7 + k * 3], 1, [2, 3.5], [0.6, 1.4]);
           this.smokeFx.wallSlam(_pt, _n, k);
         }
       }
@@ -293,7 +362,8 @@ export class Game {
     }
     const t = col.translation();
     if (!isWall && Math.max(Math.abs(t.x), Math.abs(t.z)) > ARENA_HALF + 2) return; // 마당 끝 투명 벽
-    const he = (col.shape as { halfExtents?: { x: number; y: number; z: number } }).halfExtents;
+    // 벽 조각은 볼록 껍질이라 크기가 없다 → 벽 두께 절반만 쓴다(면 = 중심선 + 두께/2)
+    const he = isWall ? _wallHe : (col.shape as { halfExtents?: { x: number; y: number; z: number } }).halfExtents;
     if (!he) return;
     const ax = Math.abs(_n.x) >= Math.abs(_n.z) ? 'x' : 'z';
     const tx = ax === 'x' ? 'z' : 'x';
@@ -303,12 +373,12 @@ export class Game {
     const lo = isWall ? -ARENA_HALF : t[tx] - he[tx];
     const hi = isWall ? ARENA_HALF : t[tx] + he[tx];
     const y0 = isWall || corner ? 0 : 0.4; // 방 안 기둥은 받침 위부터
-    const y1 = t.y + he.y;
+    const y1 = isWall ? WALL_H : t.y + he.y;
     dia = Math.min(dia, (hi - lo) * 0.85);
     const m = dia * 0.55; // 둘레 돌 조각까지의 반지름
     _pt[tx] = lo + m < hi - m ? clamp(_pt[tx], lo + m, hi - m) : (lo + hi) / 2;
     _pt.y = clamp(_pt.y, y0 + dia * 0.5, y1 - m);
-    const onBand = (isWall || corner) && _pt.y - m < 1.1;
+    const onBand = corner && _pt.y - m < 1.1; // 모서리 기둥 띠만 1cm 튀어나와 있다(벽 조각 띠는 같은 면)
     _pt[ax] = t[ax] + sg * (he[ax] + (onBand ? 0.01 : 0));
     _clipLo.set(-1e4, y0, -1e4);
     _clipHi.set(1e4, y1, 1e4);

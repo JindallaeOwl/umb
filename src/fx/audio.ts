@@ -280,6 +280,17 @@ export class Sfx {
     if (s > 0.5) n.connect(this.reverbSend);
   }
 
+  // 무너진 벽 조각이 바닥에 떨어지는 소리: 돌덩이 '쿵'. 몸 맞는 소리(punch)는 섞지 않는다. 클수록 묵직한 층이 더해진다
+  rubble(s: number, p?: THREE.Vector3) {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.spot(p);
+    this.thump(ctx, t, 90 - s * 25, 30, 0.25 + s * 0.4, 0.1 + s * 0.15, out);
+    if (!this.sample('thud', 0.3 + s * 0.45, 0.85 - s * 0.15, { dest: out })) return;
+    if (s > 0.45) this.sample('slam', (s - 0.45) * 0.9, 0.95 - s * 0.15, { reverb: s * 0.15, dest: out });
+  }
+
   // 나무 부서지는 소리: 짧은 딱딱 소리 여러 개
   crash(s: number, p?: THREE.Vector3) {
     const ctx = this.ready();
