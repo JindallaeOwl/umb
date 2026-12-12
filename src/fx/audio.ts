@@ -435,6 +435,21 @@ export class Sfx {
     this.charge = null;
   }
 
+  // 연기가 뻥 뚫릴 때: 공기가 빠지는 짧고 낮은 '펑'. 벽꿍보다 한참 작게 깔린다
+  airPop(p?: THREE.Vector3) {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.spot(p);
+    this.thump(ctx, t, 85, 34, 0.42, 0.13, out);
+    const n = this.chain(this.noiseSrc(ctx, t, 0.2), this.filter(ctx, 'lowpass', 420), this.env(ctx, 0.45, 0.004, 0.11, t));
+    n.connect(out);
+    const send = ctx.createGain();
+    send.gain.value = 0.25;
+    n.connect(send);
+    send.connect(this.reverbSend);
+  }
+
   // 카툰 '뿅' (벽 구멍이 메워질 때, 허수아비가 사라지고 다시 설 때). 파일이 없으면 짧게 올라가는 음
   pop(p?: THREE.Vector3, pitch = 1, gain = 0.7) {
     const ctx = this.ready();

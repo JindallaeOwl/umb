@@ -10,7 +10,7 @@ import { tuning } from '../debug/tuning';
 // 3. 소용돌이: 급제동하며 덩어리로 쪼개지고, 방 안쪽으로 말려 나온다(크기 차이로 리듬)
 // 4. 소멸: 제자리에서 구멍이 숭숭 뚫리며 오므라들어 사라진다(침식 디졸브)
 
-type EvKind = 'ring' | 'donut' | 'jet';
+type EvKind = 'ring' | 'donut' | 'jet' | 'punch';
 
 interface Ev {
   on: boolean;
@@ -39,6 +39,8 @@ export class SmokeFx {
   private opts: SpawnOpts = {};
   private lastAt = new THREE.Vector3(1e9, 0, 0);
   private lastT = -1e9;
+  /** 연기가 뻥 뚫리는 순간(소리용) */
+  onPunch?: (at: THREE.Vector3) => void;
 
   constructor(
     private p: Particles,
@@ -52,7 +54,9 @@ export class SmokeFx {
   // 벽꿍 중: 표면만 깨질 때. m = 0(깨지기 시작) ~ 1(뚫기 직전)
   wallSlam(at: THREE.Vector3, n: THREE.Vector3, m: number) {
     if (this.repeated(at)) return;
-    this.compress(at, n, 0.5 + m * 0.5);
+    // 세기 곡선: 약하게 던진 건 작게, 뚫기 직전에만 관통에 가깝게 커진다(센 것과 차이가 나게)
+    m = Math.pow(m, tuning.smoke.slamCurve);
+    this.compress(at, n, (0.5 + m * 0.5) * (0.6 + 0.4 * m));
     this.push('ring', at, n, n, m, 0);
   }
 
@@ -63,6 +67,8 @@ export class SmokeFx {
     this.push('donut', at, n, dir, 1, 0);
     _p.copy(at).addScaledVector(n, -wallThickness);
     this.push('jet', _p, n, dir, 1, 0.02);
+    // 지나간 궤적이 한 박자 늦게 뻥 뚫린다(연기에 가려진 구멍이 드러나게)
+    if (tuning.smoke.punchRadius > 0) this.push('punch', at, n, dir, 1, tuning.smoke.punchDelay);
   }
 
   // 한 번 꽂힐 때 이웃 패널에 연달아 닿아 두 번 터지는 것을 막는다(두 번째가 첫 연기를 풀에서 밀어냄)
@@ -85,6 +91,7 @@ export class SmokeFx {
       if (e.delay > 0) continue;
       e.on = false;
       if (e.kind === 'jet') this.jet(e);
+      else if (e.kind === 'punch') this.punch(e);
       else this.ring(e, e.kind === 'donut');
     }
   }
@@ -137,11 +144,19 @@ export class SmokeFx {
     this.basis(e.n);
     // 관통 도넛은 따로 크게(뚫린 구멍 4m보다 확실히 커야 묻히지 않는다)
     const sizeK = donut ? S.breachSize / 4 : S.ringSize / 4;
-    const dia = donut ? S.breachSize : (1.4 + 2.6 * m) * S.ringSize / 4; // 벽꿍 중은 세기 따라 커지고, 뚫기 직전이면 ringSize m
-    const lifeK = donut ? 1.35 : 1;
-    const big = (1.1 + 1.0 * m) * sizeK; // 바깥 고리 덩어리 크기 (고리 두께 < 반지름이어야 가운데가 빈 도넛으로 읽힌다)
-    const drag = S.ringBrake;
-    const count = Math.round((14 + 14 * m) * S.ringAmount);
+    const dia = donut ? S.breachSize : ((1.4 + 2.6 * m) * S.ringSize / 4) * (donut ? 1 : S.slamSize * (0.55 + 0.45 * m)); // 벽꿍 중은 세기 따라 커지고, 뚫기 직전이면 ringSize m
+    // 관통 연기는 자욱하게 오래 머문다(뚫린 굴이 보이게). 수명이 늘어난 만큼 부푸는 비율은 줄여 '팡' 하는 속도는 그대로
+    const L = donut ? S.breachLinger : 1;
+    const lifeK = donut ? 1.35 * L : 1;
+    const sk = donut ? 1 : S.slamSize * (0.55 + 0.45 * m); // 벽꿍 중 전체 크기(약할수록 더 작게)
+    const big = (1.1 + 1.0 * m) * sizeK * sk; // 바깥 고리 덩어리 크기 (고리 두께 < 반지름이어야 가운데가 빈 도넛으로 읽힌다)
+    // 안에서 밖으로: 덜 급제동해서 퍼지는 게 눈에 보이게, 작게 시작해 나가면서 부푼다(0이면 예전처럼 순식간에 팡)
+    const so = S.spreadOut;
+    const drag = S.ringBrake / (1 + 1.5 * so);
+    const popK = 1 + 4 * so;
+    const curlK = drag / S.ringBrake; // 덜 급제동하면 오래 움직이는 만큼 더 말리므로, 총 말림은 예전과 같게
+    const away = S.awayFromWall; // 방 쪽으로 밀려 나오는 정도(작을수록 벽에 붙는다)
+    const count = Math.round((donut ? 28 : 10 + 14 * m) * S.ringAmount);
     const o = this.opts;
     o.bright = 1;
     for (let i = 0; i < count; i++) {
@@ -154,13 +169,13 @@ export class SmokeFx {
       const reach = Math.max(0.2, dia / 2 - PUFF_R * size * 1.1) * downK * (donut ? 1.35 : 1.1); // 도넛은 방 쪽으로 꺾이는 만큼 더 보정
       // 멈추는 거리 = 처음 속도 / 감속
       _v.copy(_d).multiplyScalar(reach * drag * rand(0.85, 1.15));
-      if (donut) _v.addScaledVector(e.n, reach * drag * 0.3);
-      else _v.addScaledVector(e.n, reach * drag * 0.08);
+      if (donut) _v.addScaledVector(e.n, reach * drag * 0.3 * away);
+      else _v.addScaledVector(e.n, reach * drag * 0.08 * away);
       _axis.crossVectors(_d, e.n).normalize(); // 이 축으로 돌면 방 쪽으로 말려 나온다
-      o.pop = 0.06;
+      o.pop = (0.06 * popK) / L;
       o.drag = drag;
       o.curlAxis = _axis;
-      o.curlRate = S.curl * rand(0.7, 1.3) * (donut ? 0.5 : 1);
+      o.curlRate = S.curl * rand(0.7, 1.3) * (donut ? 0.5 : 1) * curlK * away;
       _p.copy(e.at).addScaledVector(e.n, 0.15 + PUFF_R * size * 0.5);
       this.p.smoke(_p, _v, (rand(0.9, 1.25) + m * 0.5) * lifeK, size, o);
     }
@@ -171,27 +186,51 @@ export class SmokeFx {
       _d.copy(_t1).multiplyScalar(Math.cos(a)).addScaledVector(_t2, Math.sin(a));
       const size = big * rand(0.45, 0.75);
       const reach = (dia / 2) * rand(0.6, 0.8); // 중심은 비워 두고 바깥 고리 안쪽을 따라온다
-      _v.copy(_d).multiplyScalar(reach * drag).addScaledVector(e.n, reach * drag * (donut ? 0.6 : 0.2));
+      _v.copy(_d).multiplyScalar(reach * drag).addScaledVector(e.n, reach * drag * (donut ? 0.6 : 0.2) * away);
       _axis.crossVectors(_d, e.n).normalize();
-      o.pop = 0.1;
+      o.pop = (0.1 * popK) / L;
       o.drag = drag;
       o.curlAxis = _axis;
-      o.curlRate = S.curl * 0.6;
+      o.curlRate = S.curl * 0.6 * curlK * away;
       _p.copy(e.at).addScaledVector(e.n, 0.2);
       this.p.smoke(_p, _v, (rand(0.7, 1.0) + m * 0.3) * lifeK, size, o);
     }
     if (!donut) return;
     // 관통: 구멍에서 방 쪽으로 뭉게뭉게 쏟아져 나오는 큰 덩어리
-    const billow = Math.round(10 * S.ringAmount);
+    const billow = Math.round(16 * S.ringAmount);
     for (let i = 0; i < billow; i++) {
       _d.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(0.6).add(e.n).normalize();
-      const reach = dia * rand(0.2, 0.42);
+      const reach = dia * rand(0.2, 0.42) * (0.3 + 0.7 * away);
       _v.copy(_d).multiplyScalar(reach * drag * 0.6);
-      o.pop = 0.08;
+      o.pop = (0.08 * popK) / L;
       o.drag = drag * 0.6;
       o.curlAxis = undefined;
       _p.copy(e.at).addScaledVector(e.n, 0.3);
-      this.p.smoke(_p, _v, rand(1.4, 2.0), big * rand(1.2, 1.7), o);
+      this.p.smoke(_p, _v, rand(1.4, 2.0) * L, big * rand(1.2, 1.7), o);
+    }
+  }
+
+  // 뻥 뚫림: 궤적 둘레 연기를 바깥으로 팩 밀어내며 빨리 깎고, 구멍 앞에 작은 고리가 한 번 퍼진다
+  private punch(e: Ev) {
+    const S = tuning.smoke;
+    const R = S.punchRadius;
+    this.p.punchSmoke(e.at, e.dir, S.punchLen, S.punchLen * 0.7, R, S.punchPush, S.punchFade);
+    this.onPunch?.(e.at);
+    // 고리: 진행 방향에 수직인 면에서 바깥으로 퍼지며 급제동, 금방 사라진다
+    this.basis(e.dir);
+    const o = this.opts;
+    o.bright = 1.1;
+    o.curlAxis = undefined;
+    const count = 12;
+    const drag = 16;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + rand(-0.15, 0.15);
+      _d.copy(_t1).multiplyScalar(Math.cos(a)).addScaledVector(_t2, Math.sin(a));
+      _p.copy(e.at).addScaledVector(e.n, 0.5).addScaledVector(_d, R * 0.55);
+      _v.copy(_d).multiplyScalar(R * 0.7 * drag * rand(0.85, 1.15));
+      o.pop = 0.08;
+      o.drag = drag;
+      this.p.smoke(_p, _v, rand(0.35, 0.5), rand(0.45, 0.65) * S.punchRing, o);
     }
   }
 
@@ -201,6 +240,7 @@ export class SmokeFx {
     if (S.jetLength <= 0) return;
     const sizeK = S.breachSize / 5;
     const drag = 7;
+    const L = 1 + (S.breachLinger - 1) * 0.7; // 벽 너머도 조금 오래
     const o = this.opts;
     o.bright = 1;
     o.curlAxis = undefined;
@@ -211,18 +251,18 @@ export class SmokeFx {
       const dist = S.jetLength * (0.15 + 0.85 * Math.pow(f, 0.8));
       _d.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(0.08).add(e.dir).normalize();
       _v.copy(_d).multiplyScalar(dist * drag);
-      o.pop = 0.05;
+      o.pop = 0.05 / L;
       o.drag = drag;
-      this.p.smoke(e.at, _v, rand(0.9, 1.3), (2.6 - 1.4 * f) * sizeK * rand(0.8, 1.2), o);
+      this.p.smoke(e.at, _v, rand(0.9, 1.3) * L, (2.6 - 1.4 * f) * sizeK * rand(0.8, 1.2), o);
     }
     // 가장자리: 넓은 부채꼴로 튕겨 나가는 작은 덩어리
     const edge = 10;
     for (let i = 0; i < edge; i++) {
       _d.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(0.7).add(e.dir).normalize();
       _v.copy(_d).multiplyScalar(S.jetLength * rand(0.3, 0.6) * drag);
-      o.pop = 0.08;
+      o.pop = 0.08 / L;
       o.drag = drag;
-      this.p.smoke(e.at, _v, rand(0.7, 1.0), rand(0.8, 1.3) * sizeK, o);
+      this.p.smoke(e.at, _v, rand(0.7, 1.0) * L, rand(0.8, 1.3) * sizeK, o);
     }
   }
 }

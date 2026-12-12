@@ -102,9 +102,9 @@ const DEFS: Record<ParticleKind, KindDef> = {
   tooth: { geo: new THREE.BoxGeometry(0.05, 0.065, 0.04), color: 0xfffbef, max: 60, gravity: 18, drag: 0.5, bounce: 0.45, grow: 0 },
   spit: { geo: dropGeometry(0.02), color: 0xd4f0ff, max: 160, gravity: 14, drag: 1.4, bounce: -1, grow: -0.45, drop: { emissive: 0x2c4a60, outline: 0.0055, stretch: 0.22 } },
   blood: { geo: dropGeometry(0.019), color: 0xd8262e, max: 160, gravity: 16, drag: 0.8, bounce: -1, grow: -0.2, drop: { emissive: 0x3a0508, outline: 0.0055, stretch: 0.2 } },
-  smoke: { geo: smokeGeometry(), color: 0xf3ead8, max: 192, gravity: -0.6, drag: 3.5, bounce: 0.1, grow: 0.5, spin: 0.12, smoke: true },
+  smoke: { geo: smokeGeometry(), color: 0xf3ead8, max: 256, gravity: -0.6, drag: 3.5, bounce: 0.1, grow: 0.5, spin: 0.12, smoke: true },
   chip: { geo: new THREE.BoxGeometry(0.09, 0.03, 0.05), color: 0xd9a05b, max: 140, gravity: 18, drag: 0.6, bounce: 0.3, grow: 0 },
-  rubble: { geo: rockGeometry(0.11, 'dodeca', 11), color: 0x5f8f9c, max: 90, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true, vary: 0.45, tint: [0.78, 1.1], floorR: 0.11, fadeOut: 0.6 },
+  rubble: { geo: rockGeometry(0.11, 'dodeca', 11), color: 0x5f8f9c, max: 140, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true, vary: 0.45, tint: [0.78, 1.1], floorR: 0.11, fadeOut: 0.6 },
   // 아주 작은 부스러기(3~6cm): 돌 조각 사이 크기를 메운다. 꼬리 없음
   grit: { geo: rockGeometry(0.035, 'octa', 5), color: 0x6a97a3, max: 300, gravity: 20, drag: 0.5, bounce: 0.3, grow: 0, vary: 0.45, tint: [0.7, 1.15], floorR: 0.035, fadeOut: 0.9 },
   star: { geo: puffyStar(0.065), color: 0xffe14d, max: 40, gravity: 0, drag: 2.5, bounce: 0, grow: -1 },
@@ -134,9 +134,11 @@ class Group {
   private size: Float32Array;
   private popT: Float32Array;
   private dragK: Float32Array;
+  private trailT: Float32Array; // <0 이면 꼬리 없음
+  /** 다음에 뿌리는 것에 연기 꼬리를 달까(burst가 정한다) */
+  trailNext = true;
   private curl: Float32Array; // 축 xyz + 속도
   private v0: Float32Array; // 처음 속력 (소용돌이는 빠를 때만 돈다)
-  private trailT: Float32Array;
   private low: Uint8Array;
   private aspect: Float32Array | null = null;
   live = 0; // 지금 살아 있는 개수
@@ -189,6 +191,7 @@ class Group {
     this.mesh.castShadow = false;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.pos = new Float32Array(n * 3);
+    this.trailT = new Float32Array(n);
     this.vel = new Float32Array(n * 3);
     this.rot = new Float32Array(n * 3);
     this.spin = new Float32Array(n * 3);
@@ -199,7 +202,6 @@ class Group {
     this.dragK = new Float32Array(n);
     this.curl = new Float32Array(n * 4);
     this.v0 = new Float32Array(n);
-    this.trailT = new Float32Array(n);
     this.low = new Uint8Array(n);
     this.m.makeScale(0, 0, 0);
     for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, this.m);
@@ -259,7 +261,7 @@ class Group {
       this.curl[i * 4 + 2] = ax.z;
     }
     this.v0[i] = Math.max(0.01, v.length());
-    this.trailT[i] = 0;
+    this.trailT[i] = this.trailNext ? 0 : -1;
     this.low[i] = o?.low ? 1 : 0;
     if (this.aspect) {
       const v = this.def.vary!;
@@ -339,7 +341,7 @@ class Group {
         this.spin[k] *= 0.5;
         this.spin[k + 2] *= 0.5;
       }
-      if (d.trail && this.onTrail && dt > 0) {
+      if (d.trail && this.onTrail && dt > 0 && this.trailT[i] >= 0) {
         this.trailT[i] -= dt;
         const v2 = this.vel[k] ** 2 + this.vel[k + 1] ** 2 + this.vel[k + 2] ** 2;
         if (this.trailT[i] <= 0 && v2 > S.trailSpeed * S.trailSpeed) {
@@ -398,6 +400,43 @@ class Group {
     }
   }
 
+  /**
+   * 지나간 궤적 둘레를 뻥 뚫는다: 선(a에서 d 방향, 뒤로 back·앞으로 fwd) 반경 r 안의 덩어리를 바깥으로 밀어내고
+   * 남은 수명을 fade초 안팎으로 줄인다. 진행 비율은 그대로 두고 속도만 당겨 디졸브가 튀지 않게 깎인다.
+   * push는 밀려나는 거리(m): 덩어리마다 감속이 달라서 속도 = 거리 × 감속
+   */
+  punch(a: THREE.Vector3, d: THREE.Vector3, back: number, fwd: number, r: number, push: number, fade: number) {
+    for (let i = 0; i < this.high; i++) {
+      if (this.life[i] <= 0) continue;
+      const k = i * 3;
+      const rx = this.pos[k] - a.x, ry = this.pos[k + 1] - a.y, rz = this.pos[k + 2] - a.z;
+      const t = rx * d.x + ry * d.y + rz * d.z;
+      if (t < -back || t > fwd) continue;
+      let px = rx - d.x * t, py = ry - d.y * t, pz = rz - d.z * t;
+      const dist = Math.hypot(px, py, pz);
+      if (dist > r) continue;
+      if (dist < 1e-3) {
+        // 정확히 선 위: 아무 옆 방향으로
+        px = d.y;
+        py = -d.x;
+        pz = 0;
+        if (Math.hypot(px, py) < 0.1) (px = 0), (py = d.z), (pz = -d.y);
+      }
+      const l = Math.hypot(px, py, pz);
+      const w = 1 - dist / r;
+      const sp = push * (0.4 + 0.6 * w) * this.dragK[i];
+      this.vel[k] += (px / l) * sp;
+      this.vel[k + 1] += (py / l) * sp;
+      this.vel[k + 2] += (pz / l) * sp;
+      const tt = 1 - this.life[i] / this.maxLife[i];
+      const nl = fade * (0.6 + 0.8 * (1 - w)) * rand(0.8, 1.2);
+      if (nl < this.life[i] && tt < 0.98) {
+        this.maxLife[i] = nl / (1 - tt);
+        this.life[i] = nl;
+      }
+    }
+  }
+
   clear() {
     this.life.fill(0);
     this.m.makeScale(0, 0, 0);
@@ -432,8 +471,10 @@ export class Particles {
   }
 
   // dir 방향 원뿔로 퍼뜨린다
-  burst(kind: ParticleKind, at: THREE.Vector3, dir: THREE.Vector3, count: number, speed: [number, number], spread: number, life: [number, number], size: [number, number] = [1, 1]) {
+  // trail: 꼬리가 있는 종류(돌 조각)에 연기 꼬리를 달까. 관통 때만 단다(벽꿍 중·착지 때는 없음)
+  burst(kind: ParticleKind, at: THREE.Vector3, dir: THREE.Vector3, count: number, speed: [number, number], spread: number, life: [number, number], size: [number, number] = [1, 1], trail = false) {
     const g = this.groups[kind];
+    g.trailNext = trail;
     for (let i = 0; i < count; i++) {
       this.v
         .set(rand(-1, 1), rand(-1, 1), rand(-1, 1))
@@ -448,6 +489,11 @@ export class Particles {
   // 연기 한 덩어리 (속도·감속·소용돌이를 따로 준다)
   smoke(at: THREE.Vector3, vel: THREE.Vector3, life: number, size: number, o?: SpawnOpts) {
     this.groups.smoke.spawn(at, vel, life, size, o);
+  }
+
+  // 궤적 둘레 연기를 뻥 뚫는다(Group.punch)
+  punchSmoke(a: THREE.Vector3, d: THREE.Vector3, back: number, fwd: number, r: number, push: number, fade: number) {
+    this.groups.smoke.punch(a, d, back, fwd, r, push, fade);
   }
 
   // 날아가는 파편 뒤에 남는 작은 연기

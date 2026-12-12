@@ -85,6 +85,7 @@ interface Group {
   center: THREE.Vector3;
   normal: THREE.Vector3;
   push: number; // 맞은 방향: +1 = 방 안쪽(normal), -1 = 바깥쪽
+  power: number; // 관통 세기 0~1 (무너지는 조각을 얼마나 세게 밀어낼지)
 }
 
 const _m = new THREE.Matrix4();
@@ -459,7 +460,7 @@ export class Walls {
     this.tex.needsUpdate = true;
     this.cost = new Int32Array(this.cells.length);
     for (let i = 0; i < MAX_GROUPS; i++)
-      this.groupsPool.push({ active: false, cells: [], brokenAt: 0, returning: -1, center: new THREE.Vector3(), normal: new THREE.Vector3(), push: -1 });
+      this.groupsPool.push({ active: false, cells: [], brokenAt: 0, returning: -1, center: new THREE.Vector3(), normal: new THREE.Vector3(), push: -1, power: 0 });
 
     const glsl = /* glsl */ `
       uniform highp sampler2D cellTex;
@@ -616,6 +617,7 @@ export class Walls {
     g.center.copy(point);
     g.normal.copy(hit.normal);
     g.push = vel.dot(hit.normal) < 0 ? -1 : 1;
+    g.power = t;
     const out = this.out;
     out.length = 0;
     let top = py;
@@ -699,7 +701,10 @@ export class Walls {
     // 대부분 맞은 방향(날아간 쪽)으로, 가끔 반대로. 방 쪽으로 쏟으면 가까이서 쐈을 때 돌무더기가 구멍을 막아 구멍이 안 보인다
     const n = c.normal;
     const t = this.tangents[c.wall];
-    const out = (Math.random() < 0.8 ? g.push : -g.push) * rand(2, 3.2);
+    // 세게 뚫을수록 날아간 쪽으로 더 세게 튀어 나간다. 구멍에 가까울수록 세고 멀수록(위쪽) 약하게 → 콰앙 터져 나가고 윗부분은 우르르
+    const near = Math.max(0, 1 - Math.hypot(c.cu - (c.wall < 2 ? g.center.x : g.center.z), c.cy - g.center.y) / 4);
+    const kick = g.power * tuning.walls.collapseKick * (0.35 + 0.65 * near) * rand(0.8, 1.2);
+    const out = Math.random() < 0.8 ? g.push * (rand(2, 3.2) + kick) : -g.push * rand(2, 3.2);
     c.ghost = GHOST_MAX;
     c.collider.setCollisionGroups(GHOST_GROUPS);
     const side = rand(-0.5, 0.5);

@@ -41,6 +41,10 @@ const uniforms = {
   uNoiseScale: { value: 5 },
   uEdge: { value: 0.08 },
   uEdgeShade: { value: 0.72 },
+  uShadeCut: { value: -0.15 },
+  uShadeDark: { value: 0.8 },
+  uLitBright: { value: 1 },
+  uSmokeLight: { value: new THREE.Vector3(0.35, 1, 0.25).normalize() },
 };
 
 export function syncSmokeUniforms() {
@@ -48,6 +52,9 @@ export function syncSmokeUniforms() {
   uniforms.uNoiseScale.value = s.noiseScale;
   uniforms.uEdge.value = s.edge;
   uniforms.uEdgeShade.value = s.edgeShade;
+  uniforms.uShadeCut.value = s.shadeCut;
+  uniforms.uShadeDark.value = s.shadeDark;
+  uniforms.uLitBright.value = s.litBright;
 }
 
 // 침식 디졸브: 인스턴스마다 aDis(0 = 멀쩡, 1 = 다 사라짐)를 받아 노이즈보다 낮은 곳을 잘라 낸다.
@@ -80,6 +87,10 @@ export function smokeMaterial(color: number): THREE.MeshToonMaterial {
         uniform float uNoiseScale;
         uniform float uEdge;
         uniform float uEdgeShade;
+        uniform float uShadeCut;
+        uniform float uShadeDark;
+        uniform float uLitBright;
+        uniform vec3 uSmokeLight;
         varying float vDis;
         varying vec3 vObj;
         float smHash(vec3 p) {
@@ -108,6 +119,17 @@ export function smokeMaterial(color: number): THREE.MeshToonMaterial {
           // 깎여 나가는 가장자리에 어두운 띠 (디졸브가 시작된 뒤에만)
           if (n < vDis + uEdge * min(vDis * 6.0, 1.0) || !gl_FrontFacing) diffuseColor.rgb *= uEdgeShade;
         }`,
+      )
+      // 명암은 덩어리마다 공처럼 3단으로 갈리지 않게 두 톤만: 위(하늘 쪽)는 같은 밝기로 이어져 한 뭉텅이로 읽히고,
+      // 아랫면만 한 단 어둡다(카툰 구름). 빛 방향은 월드 기준 고정
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          vec3 wn = inverseTransformDirection(normal, viewMatrix);
+          float sh = dot(wn, uSmokeLight) > uShadeCut ? 1.0 : uShadeDark;
+          outgoingLight = diffuseColor.rgb * uLitBright * sh;
+        }
+        #include <opaque_fragment>`,
       );
   };
   return mat;

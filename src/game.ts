@@ -85,6 +85,7 @@ export class Game {
       if (tuning.fx.decals && Math.random() < 0.5) this.decals.splat(p, 0.12 + Math.random() * 0.18);
     });
     this.smokeFx = new SmokeFx(this.particles, this.loop);
+    this.smokeFx.onPunch = (p) => this.sfx.airPop(p);
     this.walls.onTrail = (p) => this.particles.trailPuff(p, 1.3);
     this.impact = new Impact(this.loop, this.gfx, this.cam, this.particles, this.sfx);
     // 구멍이 메워지는 '뿅', 허수아비가 사라지고 다시 서는 '뿅'
@@ -330,7 +331,7 @@ export class Game {
           const halfY = d.reach(_up) + 0.1;
           for (const cell of this.walls.smash(other.id, _pt, v, s, d.center, halfU, halfY)) this.decals.hideCracksIn(cell.rest, cell.rad * 0.7);
           d.setFlightVelocity(v.clone().multiplyScalar(W.breakKeep));
-          this.particles.burst('rubble', _pt, dir, 10 + Math.floor(s * 8), [3, 9], 0.9, [1.2, 2], [0.8, 1.6]);
+          this.particles.burst('rubble', _pt, dir, 10 + Math.floor(s * 8), [3, 9], 0.9, [1.2, 2], [0.8, 1.6], true);
           this.particles.burst('grit', _pt, dir, 25 + Math.floor(s * 20), [3, 12], 1.1, [2.5, 4.5], [0.6, 1.5]);
           this.smokeFx.breach(_pt, _n, dir, WALL_T);
           this.impact.hit({ strength: s, point: _pt.clone(), dir, kind: 'wall' });
