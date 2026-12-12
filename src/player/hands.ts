@@ -268,6 +268,10 @@ const _p2 = new THREE.Vector3();
 const _p3 = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _qw = new THREE.Quaternion();
+const _q3 = new THREE.Quaternion();
+const _q4 = new THREE.Quaternion();
+const _left = new THREE.Vector3(-1, 0, 0);
+const _up = new THREE.Vector3(0, 1, 0);
 const _q2 = new THREE.Quaternion();
 const _ew = new THREE.Euler();
 const _m = new THREE.Matrix4();
@@ -312,6 +316,11 @@ class Hand {
   private wyv = 0;
   readonly jig = new THREE.Vector3();
   readonly jigVel = new THREE.Vector3();
+  // 시점을 돌릴 때 어깨(기준점)보다 늦게 따라오는 양: 손목(장갑), 팔꿈치. 화면 기준 좌표
+  readonly trail = new THREE.Vector3();
+  readonly elbowTrail = new THREE.Vector3();
+  // 시점을 돌릴 때 손목 꺾임(라디안): x = 좌우(화면 세로축 기준), y = 위아래(화면 가로축 기준)
+  readonly wristBend = new THREE.Vector2();
   private readonly disp = new THREE.Vector3();
 
   constructor(
@@ -456,11 +465,14 @@ class Hand {
   }
 
   // 화면 위치 = 애니메이션 위치 + 반동. 반동은 멀어질수록 부드럽게 덜 가서 벽에 부딪힌 듯 멈추지 않는다
-  private offset(out: THREE.Vector3) {
+  // trail(시점 돌릴 때 끌려가는 양)은 그리는 위치에만 더한다. 속도 계산(늘어남·손가락 출렁임)과 팔꿈치 목표에는 빼야
+  // 손이 비틀리지 않고 좌우로만 살랑이며, 팔꿈치는 제자리라 호스 팔이 꼬리처럼 휜다
+  private offset(out: THREE.Vector3, withTrail = false) {
     const L = 0.1;
     const m = this.jig.length();
     const g = m > 1e-5 ? (Math.tanh(m / L) * L) / m : 1;
-    return out.copy(this.pos).addScaledVector(this.jig, g);
+    out.copy(this.pos).addScaledVector(this.jig, g);
+    return withTrail ? out.add(this.trail) : out;
   }
 
   // 위치·회전 + 속도 방향 늘어남 + 맞을 때 찌그러짐을 행렬 하나로
@@ -485,20 +497,41 @@ class Hand {
     const sq = this.squash;
     _m2.makeScale(1 + sq * 0.3, 1 - sq * 0.35, 1 - sq * 0.12);
     _m.multiply(_m2);
-    const at = this.offset(this.disp);
+    const at = this.offset(this.disp, true);
     // 손목 꺾임은 장갑에만 (팔 호스 방향은 그대로) — 원점이 소맷단이라 손목을 축으로 돈다
     _qw.setFromEuler(_ew.set(-(this.wx + this.snap), this.wy, 0));
-    this.root.matrix.compose(at, _q2.copy(q).multiply(_qw), _one).multiply(_m);
+    // 시점을 돌릴 때 손목 꺾임: 손끝 방향과 꺾을 방향(화면 왼쪽·위)에 모두 수직인 축으로 돌린다
+    // → 장갑이 어느 쪽을 향하든 비틀리거나 뒤집히지 않고 손끝만 좌우·위아래로 꺾인다
+    const tip = _d.set(0, 0, -1).applyQuaternion(q);
+    _q3.identity();
+    if (Math.abs(this.wristBend.x) > 1e-4) {
+      const ax = _p3.crossVectors(tip, _left).normalize();
+      _q3.setFromAxisAngle(ax, this.wristBend.x);
+    }
+    if (Math.abs(this.wristBend.y) > 1e-4) {
+      const ax = _p3.crossVectors(tip, _up).normalize();
+      _q3.premultiply(_q4.setFromAxisAngle(ax, this.wristBend.y));
+    }
+    this.root.matrix.compose(at, _q2.copy(_q3).multiply(q).multiply(_qw), _one).multiply(_m);
     this.root.matrixWorldNeedsUpdate = true;
 
     // 팔: 어깨 → 팔꿈치 → 손목(장갑 소맷단 안쪽)
     const back = _b.set(0, 0, 1).applyQuaternion(q);
     // 손목에서 살짝 꺾여 팔꿈치 쪽으로 자연스럽게 이어지게
-    _a.subVectors(this.elbow, at).normalize();
+    const elbow = _t.addVectors(this.elbow, this.elbowTrail);
+    _a.subVectors(elbow, at).normalize();
     _p2.copy(at).addScaledVector(back, 0.06).addScaledVector(_a, 0.07);
     _p3.copy(at).addScaledVector(back, 0.015);
-    this.hose.update(this.shoulder, this.elbow, _p2, _p3);
+    this.hose.update(this.shoulder, elbow, _p2, _p3);
   }
+}
+
+// 2차원 감쇠 스프링 한 걸음
+function spring(p: THREE.Vector2, v: THREE.Vector2, tx: number, ty: number, k: number, c: number, dt: number) {
+  v.x += ((tx - p.x) * k - v.x * c) * dt;
+  v.y += ((ty - p.y) * k - v.y * c) * dt;
+  p.x += v.x * dt;
+  p.y += v.y * dt;
 }
 
 // 키 사이를 허밋 곡선으로 잇는다. 중간 키(맞는 순간 등)는 속도를 유지한 채 통과하고,
@@ -547,7 +580,12 @@ export class Hands {
   private flashT = 0;
   private bobT = 0;
   private bobAmt = 0;
-  private sway = new THREE.Vector2();
+  private look = new THREE.Vector2(); // 부드럽게 거른 시점 회전 속도(라디안/초)
+  // 시점 흔들림: 어깨(기준점)는 거의 고정, 손목 꺾임은 출렁이는 스프링
+  private swP = new THREE.Vector2();
+  private swV = new THREE.Vector2();
+  private bend = new THREE.Vector2();
+  private bendV = new THREE.Vector2();
   private prevBodyVel = new THREE.Vector3();
   private hasBodyVel = false;
   private _dv = new THREE.Vector3();
@@ -760,11 +798,10 @@ export class Hands {
     this.bobT += simDt * moveSpeed * 1.6 * this.bobAmt;
     this.bobAmt = damp(this.bobAmt, Math.min(1, moveSpeed / 6.5) * (grounded ? 1 : 0), grounded ? 6 : 3, simDt);
     const bobAmt = this.bobAmt;
-    this.sway.x = damp(this.sway.x, clamp(-mouse.x * 0.0006, -0.05, 0.05), 10, realDt);
-    this.sway.y = damp(this.sway.y, clamp(mouse.y * 0.0006, -0.05, 0.05), 10, realDt);
+    this.lookSway(mouse, realDt);
     this.rig.position.set(
-      this.sway.x + Math.sin(this.bobT) * 0.012 * bobAmt + shake.x * 0.25,
-      this.sway.y + Math.abs(Math.cos(this.bobT)) * 0.014 * bobAmt + shake.y * 0.25,
+      this.swP.x + Math.sin(this.bobT) * 0.012 * bobAmt + shake.x * 0.25,
+      this.swP.y + Math.abs(Math.cos(this.bobT)) * 0.014 * bobAmt + shake.y * 0.25,
       0,
     );
 
@@ -795,6 +832,44 @@ export class Hands {
     const m = this.right.mat;
     if (this.flashT > 0) m.color.lerpColors(_white, _gold, this.flashT / 0.18);
     else m.color.lerpColors(_white, _hot, this.isCharging ? this.charging * 0.7 : 0);
+  }
+
+  // 시점 돌리기: 꼬리처럼 낭창한 손목
+  // 1) 어깨(팔 뿌리)는 화면에 거의 붙어 있고, 손목만 돌리는 반대쪽으로 크게 꺾인다
+  // 2) 손목은 감쇠가 약한 스프링: 멈추면 반대쪽으로 더 꺾였다가 2~3번 출렁이며(띠용~) 멈춘다
+  // 3) 손목이 꺾이는 쪽으로 팔꿈치·손도 살짝 밀려 팔 전체가 C자로 휜다
+  // 마우스 입력은 프레임마다 들쭉날쭉하니 회전 속도를 먼저 거른다. 실제 시간으로 움직인다(히트스톱 중에도 시점은 돈다)
+  private lookSway(mouse: { x: number; y: number }, dt: number) {
+    if (dt <= 0) return;
+    const H = tuning.hands;
+    const sens = tuning.player.mouseSensitivity;
+    this.look.x = damp(this.look.x, (mouse.x * sens) / dt, 14, dt); // 오른쪽으로 도는 속도(라디안/초)
+    this.look.y = damp(this.look.y, (-mouse.y * sens) / dt, 14, dt); // 위로 드는 속도
+    // 좌우로 흔들어도 마우스가 호를 그려 위아래가 섞인다 → 좌우가 훨씬 클 때는 위아래를 거의 무시
+    const ax = Math.abs(this.look.x), ay = Math.abs(this.look.y);
+    const yGate = ay / (ay + ax * 0.6 + 1e-4);
+    const yAmt = H.lookSwayY * yGate * yGate;
+
+    // 어깨: 살짝만 밀리고 금방 붙는다
+    const tx = clamp(-this.look.x * 0.02 * H.lookSway, -0.03, 0.03);
+    const ty = clamp(-this.look.y * 0.02 * H.lookSway * yAmt, -0.02, 0.02);
+    // 손목: 오른쪽으로 돌리면 손끝이 왼쪽으로(+), 위로 들면 손끝이 아래로(-)
+    const g = 0.07 * H.lookWrist;
+    const bx = clamp(this.look.x * g, -0.2, 0.2);
+    const by = clamp(-this.look.y * g * yAmt, -0.15, 0.15);
+    const n = Math.min(8, Math.ceil(dt / (1 / 120)));
+    const sd = dt / n;
+    for (let i = 0; i < n; i++) {
+      spring(this.swP, this.swV, tx, ty, 160, 22, sd);
+      spring(this.bend, this.bendV, bx, by, H.lookSpring, H.lookDamping, sd);
+    }
+    // C자: 손끝이 왼쪽으로 꺾이면(+) 손목·팔꿈치도 왼쪽(-x)으로 살짝 밀린다. 팔꿈치가 더 많이 → 팔이 휜다
+    const e = H.lookElbow;
+    for (const h of [this.right, this.left]) {
+      h.wristBend.copy(this.bend);
+      h.trail.set(-this.bend.x * 0.03 * e, this.bend.y * 0.03 * e, 0);
+      h.elbowTrail.set(-this.bend.x * 0.08 * e, this.bend.y * 0.06 * e, 0);
+    }
   }
 
   private animate(h: Hand, dt: number, rest: Key) {

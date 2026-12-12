@@ -17,10 +17,16 @@ export const tuning = {
     stiffness: 140,
     damping: 6,
     elbowLag: 1.6, // 팔꿈치가 손보다 얼마나 더 크게 휘청이는지
-    sideJiggle: 0.35, // 앞뒤·좌우 이동 반동 비율
+    sideJiggle: 0.25, // 앞뒤·좌우 이동 반동 비율
     fingerFlex: 1, // 손이 멈출 때 손가락이 앞으로 휘청이는 정도
     wristFlex: 1, // 손이 멈출 때 손목이 앞으로 꺾이는 정도
     fingerDrag: 0.15, // 휘두르기 시작할 때 손가락이 뒤로 끌리는 비율 (1이면 실제 물리대로)
+    lookSway: 1, // 시점을 돌릴 때 어깨(팔 뿌리)가 밀리는 세기(원래 아주 작다)
+    lookWrist: 1, // 그때 손목이 꺾이는 세기
+    lookSwayY: 0.35, // 위아래로 볼 때 따라오는 세기(좌우 대비)
+    lookSpring: 110, // 손목 스프링 세기(클수록 빠르게 출렁)
+    lookDamping: 3.5, // 손목 감쇠(작을수록 오래 띠용~ 출렁인다)
+    lookElbow: 1, // 손목이 꺾일 때 팔이 C자로 휘는 정도
   },
   slap: {
     reach: 2.1,

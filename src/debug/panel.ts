@@ -63,6 +63,12 @@ export function createPanel(stats: Stats, onReset: () => void) {
   hd.add(h, 'fingerFlex', 0, 3, 0.05);
   hd.add(h, 'fingerDrag', 0, 1, 0.05);
   hd.add(h, 'wristFlex', 0, 3, 0.05);
+  hd.add(h, 'lookSway', 0, 3, 0.05);
+  hd.add(h, 'lookWrist', 0, 3, 0.05);
+  hd.add(h, 'lookSwayY', 0, 1.5, 0.05);
+  hd.add(h, 'lookSpring', 10, 400, 1);
+  hd.add(h, 'lookDamping', 0.5, 30, 0.1);
+  hd.add(h, 'lookElbow', 0, 3, 0.05);
 
   const sl = gui.addFolder('slap');
   const s = tuning.slap;
