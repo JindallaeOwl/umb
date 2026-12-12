@@ -1,0 +1,88 @@
+// 타격감과 관련된 수치는 전부 여기 모은다. 디버그 패널이 이 객체를 직접 바꾼다.
+export const tuning = {
+  player: {
+    speed: 6.5,
+    accel: 60,
+    airAccel: 18,
+    jumpSpeed: 6.2,
+    gravity: 20,
+    dashSpeed: 19,
+    dashTime: 0.17,
+    dashCooldown: 0.55,
+    chargeMoveScale: 0.4,
+    mouseSensitivity: 0.0022,
+  },
+  hands: {
+    jiggle: 1, // 점프·착지·대시 반동 세기
+    stiffness: 140,
+    damping: 6,
+    elbowLag: 1.6, // 팔꿈치가 손보다 얼마나 더 크게 휘청이는지
+    sideJiggle: 0.35, // 앞뒤·좌우 이동 반동 비율
+    fingerFlex: 1, // 손이 멈출 때 손가락이 앞으로 휘청이는 정도
+    wristFlex: 1, // 손이 멈출 때 손목이 앞으로 꺾이는 정도
+    fingerDrag: 0.15, // 휘두르기 시작할 때 손가락이 뒤로 끌리는 비율 (1이면 실제 물리대로)
+  },
+  slap: {
+    reach: 2.1,
+    swingTime: 0.2,
+    hitDelay: 0.07,
+    comboWindow: 0.55,
+    quickStrength: 0.22,
+    quickKnockback: 2.2,
+    stunPerSlap: 1,
+    grabReach: 2.0,
+    level1Time: 0.35,
+    fullTime: 0.9,
+    perfectWindow: 0.15,
+    level1Strength: 0.38,
+    level2Strength: 0.62,
+    perfectStrength: 1.0,
+    throwStrength: 0.42,
+    launchSpeedMin: 9,
+    launchSpeedMax: 36,
+    launchLift: 0.16,
+  },
+  dummy: {
+    stunMax: 3,
+    stunTime: 3,
+    stunDecayDelay: 2,
+    flightGravityScale: 0.55,
+    flightDamping: 0.25,
+    ragdollSpeed: 3.2,
+    ragdollTime: 2.2,
+    recoverTime: 0.45,
+    maxRagdolls: 6,
+  },
+  collide: {
+    breakSpeed: 4,
+    breakKeep: 0.72,
+    wallSpeed: 6,
+    chainTransfer: 0.8,
+    chainKeep: 0.45,
+  },
+  fx: {
+    hitstop: true,
+    hitstopMin: 0.03,
+    hitstopMax: 0.15,
+    impactFrame: true,
+    impactFrameThreshold: 0.8,
+    impactFrameTime: 0.06,
+    shockwave: true,
+    shake: true,
+    shakeMax: 0.9,
+    fovKick: true,
+    fovKickMax: 14,
+    slowmo: true,
+    slowmoThreshold: 0.9,
+    slowmoScale: 0.3,
+    slowmoTime: 0.4,
+    reaction: true,
+    particles: true,
+    decals: true,
+    speedLines: true,
+    sound: true,
+    volume: 0.8,
+  },
+};
+
+export type Tuning = typeof tuning;

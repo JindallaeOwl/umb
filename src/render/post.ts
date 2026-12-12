@@ -1,0 +1,141 @@
+import * as THREE from 'three';
+import { BlendFunction, Effect } from 'postprocessing';
+import { clamp } from '../core/pool';
+
+// 충격파 왜곡, 집중선, 비네트, 임팩트 프레임을 한 패스로 처리한다.
+const fragment = /* glsl */ `
+uniform vec2 uCenter;
+uniform float uAspect;
+uniform float uShockRadius;
+uniform float uShockAmp;
+uniform float uFlash;
+uniform float uFlashMode;
+uniform float uVignette;
+uniform float uLines;
+uniform float uLineSeed;
+
+void mainUv(inout vec2 uv) {
+  if (uShockAmp > 0.0) {
+    vec2 d = uv - uCenter;
+    d.x *= uAspect;
+    float dist = length(d);
+    float k = (dist - uShockRadius) / 0.06;
+    float w = exp(-k * k) * uShockAmp;
+    vec2 dir = d / max(dist, 1e-4);
+    dir.x /= uAspect;
+    uv -= dir * w;
+  }
+}
+
+float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+
+void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+  vec3 c = inputColor.rgb;
+  vec2 d = uv - uCenter;
+  d.x *= uAspect;
+  float dist = length(d);
+
+  if (uShockAmp > 0.0) {
+    float k = (dist - uShockRadius) / 0.02;
+    c += exp(-k * k) * uShockAmp * 5.0;
+  }
+
+  if (uLines > 0.0) {
+    float a = atan(d.y, d.x);
+    float seg = floor((a + 3.14159265) / 6.2831853 * 110.0);
+    float r = hash1(seg + uLineSeed);
+    float inner = 0.3 + r * 0.3;
+    float m = step(0.5, r) * smoothstep(inner, inner + 0.15, dist);
+    c = mix(c, vec3(1.0, 0.98, 0.92), m * uLines);
+  }
+
+  vec2 v = uv - 0.5;
+  v.x *= uAspect;
+  c *= 1.0 - uVignette * smoothstep(0.35, 1.0, length(v));
+
+  if (uFlash > 0.0) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    vec3 inv = vec3(step(l, 0.4));
+    vec3 red = mix(vec3(0.04), vec3(1.0, 0.2, 0.14), step(0.4, l));
+    c = mix(c, uFlashMode < 1.5 ? inv : red, uFlash);
+  }
+
+  outputColor = vec4(c, inputColor.a);
+}
+`;
+
+export class ImpactEffect extends Effect {
+  constructor() {
+    super('ImpactEffect', fragment, {
+      blendFunction: BlendFunction.NORMAL,
+      uniforms: new Map<string, THREE.Uniform>([
+        ['uCenter', new THREE.Uniform(new THREE.Vector2(0.5, 0.5))],
+        ['uAspect', new THREE.Uniform(1)],
+        ['uShockRadius', new THREE.Uniform(0)],
+        ['uShockAmp', new THREE.Uniform(0)],
+        ['uFlash', new THREE.Uniform(0)],
+        ['uFlashMode', new THREE.Uniform(1)],
+        ['uVignette', new THREE.Uniform(0.3)],
+        ['uLines', new THREE.Uniform(0)],
+        ['uLineSeed', new THREE.Uniform(0)],
+      ]),
+    });
+  }
+
+  u(name: string) {
+    return this.uniforms.get(name)!;
+  }
+}
+
+export class PostFX {
+  readonly effect = new ImpactEffect();
+  private shockT = 1;
+  private shockStrength = 0;
+  private flashT = 0;
+  private flashDur = 0.06;
+  private flashFrames = 0; // 프레임이 낮아도 반전·빨강 두 장면을 최소 1프레임씩 보여 준다
+  private lines = 0;
+  charge = 0;
+
+  shock(screen: THREE.Vector2, strength: number) {
+    (this.effect.u('uCenter').value as THREE.Vector2).copy(screen);
+    this.shockT = 0;
+    this.shockStrength = strength;
+  }
+
+  flash(duration: number) {
+    this.flashT = duration;
+    this.flashDur = duration;
+    this.flashFrames = 2;
+  }
+
+  speedLines(strength: number) {
+    this.lines = Math.max(this.lines, strength);
+    this.effect.u('uLineSeed').value = Math.random() * 100;
+  }
+
+  update(realDt: number, aspect: number) {
+    const e = this.effect;
+    e.u('uAspect').value = aspect;
+
+    // 충격파: 0.35초 동안 반경이 커지며 약해진다
+    this.shockT = Math.min(1, this.shockT + realDt / 0.35);
+    const t = this.shockT;
+    e.u('uShockRadius').value = 0.02 + t * 0.75;
+    e.u('uShockAmp').value = t < 1 ? this.shockStrength * 0.035 * (1 - t) * (1 - t) : 0;
+
+    // 임팩트 프레임: 앞 절반은 흑백 반전, 뒤 절반은 빨강
+    if (this.flashT > 0 || this.flashFrames > 0) {
+      e.u('uFlash').value = 1;
+      e.u('uFlashMode').value = this.flashFrames === 2 || this.flashT > this.flashDur * 0.5 ? 1 : 2;
+      this.flashFrames = Math.max(0, this.flashFrames - 1);
+      this.flashT -= realDt;
+    } else {
+      e.u('uFlash').value = 0;
+    }
+
+    this.lines = Math.max(0, this.lines - realDt * 3.5);
+    e.u('uLines').value = clamp(this.lines, 0, 1);
+    e.u('uVignette').value = 0.28 + this.charge * 0.45;
+  }
+}

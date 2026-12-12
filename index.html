@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>slap</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1d2630; }
+      #app { position: fixed; inset: 0; cursor: pointer; }
+      #app canvas { display: block; width: 100%; height: 100%; }
+      #hud { position: fixed; inset: 0; pointer-events: none; }
+      #crosshair {
+        position: absolute; left: 50%; top: 50%; width: 10px; height: 10px;
+        margin: -5px 0 0 -5px; border-radius: 50%;
+        background: #fff7e0; border: 3px solid #1b1b1f; box-sizing: border-box;
+        transition: transform 0.08s ease-out;
+      }
+      #charge { position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; opacity: 0; transition: opacity 0.1s; }
+      #charge.on { opacity: 1; }
+      #charge .ring-bg { fill: none; stroke: #1b1b1f; stroke-width: 11; }
+      #charge .ring { fill: none; stroke: #fff7e0; stroke-width: 6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; }
+      #charge.lv2 .ring { stroke: #ffb347; }
+      #charge.full .ring { stroke: #ff5d4f; }
+      #charge.perfect .ring { stroke: #ffe14d; }
+      #charge.perfect { transform: scale(1.18); }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hud">
+      <svg id="charge" viewBox="0 0 76 76">
+        <circle class="ring-bg" cx="38" cy="38" r="30" />
+        <circle class="ring" cx="38" cy="38" r="30" />
+      </svg>
+      <div id="crosshair"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

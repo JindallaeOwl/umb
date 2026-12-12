@@ -1,0 +1,129 @@
+import * as THREE from 'three';
+import { RAPIER, GROUPS, type Physics } from '../physics/world';
+import type { Input } from '../core/input';
+import { tuning } from '../debug/tuning';
+import { clamp } from '../core/pool';
+
+const HALF_HEIGHT = 0.55;
+const RADIUS = 0.35;
+const EYE = 0.7; // 캡슐 중심에서 눈까지
+const START = new THREE.Vector3(0, HALF_HEIGHT + RADIUS + 0.02, 8);
+
+export class Player {
+  readonly body: RAPIER.RigidBody;
+  readonly collider: RAPIER.Collider;
+  private cc: RAPIER.KinematicCharacterController;
+  yaw = 0;
+  pitch = 0;
+  readonly vel = new THREE.Vector3();
+  grounded = false;
+  speedScale = 1;
+  private dashLeft = 0;
+  private dashCd = 0;
+  private dashDir = new THREE.Vector3();
+  private prevP = new THREE.Vector3();
+  private currP = new THREE.Vector3();
+
+  constructor(phys: Physics) {
+    const w = phys.world;
+    this.body = w.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(START.x, START.y, START.z));
+    this.collider = w.createCollider(RAPIER.ColliderDesc.capsule(HALF_HEIGHT, RADIUS).setCollisionGroups(GROUPS.player), this.body);
+    phys.own(this.collider, { kind: 'player' });
+    this.cc = w.createCharacterController(0.02);
+    this.cc.enableAutostep(0.35, 0.2, false);
+    this.cc.enableSnapToGround(0.3);
+    this.cc.setApplyImpulsesToDynamicBodies(true);
+    this.cc.setMaxSlopeClimbAngle((50 * Math.PI) / 180);
+    this.currP.copy(START);
+    this.prevP.copy(START);
+  }
+
+  look(dx: number, dy: number) {
+    const s = tuning.player.mouseSensitivity;
+    this.yaw -= dx * s;
+    this.pitch = clamp(this.pitch - dy * s, -1.45, 1.45);
+  }
+
+  forward(out: THREE.Vector3) {
+    const cp = Math.cos(this.pitch);
+    return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+  }
+
+  flatForward(out: THREE.Vector3) {
+    return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+  }
+
+  // 화면 기준 왼쪽
+  left(out: THREE.Vector3) {
+    return out.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
+  }
+
+  eye(out: THREE.Vector3, alpha = 1) {
+    return out.lerpVectors(this.prevP, this.currP, alpha).setY(out.y + EYE);
+  }
+
+  get position() {
+    return this.currP;
+  }
+
+  get horizontalSpeed() {
+    return Math.hypot(this.vel.x, this.vel.z);
+  }
+
+  fixedUpdate(dt: number, input: Input) {
+    const p = tuning.player;
+    const a = input.axis();
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    // 입력을 시점 방향으로 돌린다
+    const wish = new THREE.Vector3(a.x * cos + a.z * sin, 0, -a.x * sin + a.z * cos);
+    if (wish.lengthSq() > 1) wish.normalize();
+
+    this.dashCd -= dt;
+    if (input.consumePressed('dash') && this.dashCd <= 0) {
+      this.dashDir.copy(wish.lengthSq() > 0.01 ? wish : this.flatForward(new THREE.Vector3())).normalize();
+      this.dashLeft = p.dashTime;
+      this.dashCd = p.dashCooldown;
+    }
+
+    if (this.dashLeft > 0) {
+      this.dashLeft -= dt;
+      this.vel.x = this.dashDir.x * p.dashSpeed;
+      this.vel.z = this.dashDir.z * p.dashSpeed;
+    } else {
+      const target = wish.multiplyScalar(p.speed * this.speedScale);
+      const accel = (this.grounded ? p.accel : p.airAccel) * dt;
+      const dx = target.x - this.vel.x;
+      const dz = target.z - this.vel.z;
+      const len = Math.hypot(dx, dz);
+      const k = len > accel ? accel / len : 1;
+      this.vel.x += dx * k;
+      this.vel.z += dz * k;
+    }
+
+    if (this.grounded && input.consumePressed('jump')) this.vel.y = p.jumpSpeed;
+    this.vel.y -= p.gravity * dt;
+
+    const desired = { x: this.vel.x * dt, y: this.vel.y * dt, z: this.vel.z * dt };
+    this.cc.computeColliderMovement(this.collider, desired, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, GROUPS.player);
+    const m = this.cc.computedMovement();
+    this.grounded = this.cc.computedGrounded();
+    if (this.grounded && this.vel.y < 0) this.vel.y = -0.5;
+    if (!this.grounded && m.y > desired.y + 1e-4 && this.vel.y > 0) this.vel.y = 0; // 천장
+
+    const t = this.body.translation();
+    const next = { x: t.x + m.x, y: t.y + m.y, z: t.z + m.z };
+    this.body.setNextKinematicTranslation(next);
+    this.prevP.copy(this.currP);
+    this.currP.set(next.x, next.y, next.z);
+  }
+
+  reset() {
+    this.body.setTranslation(START, true);
+    this.currP.copy(START);
+    this.prevP.copy(START);
+    this.vel.set(0, 0, 0);
+    this.yaw = 0;
+    this.pitch = 0;
+  }
+}

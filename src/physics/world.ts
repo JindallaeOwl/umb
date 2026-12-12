@@ -1,0 +1,58 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+
+export { RAPIER };
+
+// 충돌 그룹 비트
+export const G = {
+  STATIC: 1 << 0,
+  PLAYER: 1 << 1,
+  DUMMY: 1 << 2,
+  RAGDOLL: 1 << 3,
+  PROP: 1 << 4,
+  DEBRIS: 1 << 5,
+} as const;
+
+export const groups = (member: number, filter: number) => (member << 16) | filter;
+
+export const GROUPS = {
+  static: groups(G.STATIC, 0xffff),
+  player: groups(G.PLAYER, G.STATIC | G.DUMMY | G.PROP),
+  dummy: groups(G.DUMMY, G.STATIC | G.DUMMY | G.PLAYER | G.PROP | G.RAGDOLL),
+  dummyHeld: groups(G.DUMMY, G.STATIC | G.PROP | G.RAGDOLL),
+  ragdoll: groups(G.RAGDOLL, G.STATIC | G.PROP | G.DEBRIS | G.DUMMY),
+  prop: groups(G.PROP, G.STATIC | G.PLAYER | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS),
+  debris: groups(G.DEBRIS, G.STATIC | G.PROP | G.RAGDOLL | G.DEBRIS),
+};
+
+export type Owner =
+  | { kind: 'static' }
+  | { kind: 'player' }
+  | { kind: 'dummy'; id: number }
+  | { kind: 'ragdoll'; id: number; part: number }
+  | { kind: 'prop'; id: number }
+  | { kind: 'debris' };
+
+export class Physics {
+  world!: RAPIER.World;
+  events!: RAPIER.EventQueue;
+  private owners = new Map<number, Owner>();
+
+  async init() {
+    await RAPIER.init();
+    this.world = new RAPIER.World({ x: 0, y: -20, z: 0 });
+    this.world.timestep = 1 / 60;
+    this.events = new RAPIER.EventQueue(true);
+  }
+
+  own(collider: RAPIER.Collider, owner: Owner) {
+    this.owners.set(collider.handle, owner);
+  }
+
+  ownerOf(handle: number): Owner | undefined {
+    return this.owners.get(handle);
+  }
+
+  step() {
+    this.world.step(this.events);
+  }
+}

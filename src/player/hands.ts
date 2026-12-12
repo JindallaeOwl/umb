@@ -1,0 +1,799 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { toonMesh, uniqueToonMat, toonMat, outlineMat } from '../render/toon';
+import { damp, clamp, rand } from '../core/pool';
+import { tuning } from '../debug/tuning';
+
+// 러버호스 스타일: 흐물흐물한 튜브 팔 + 통통한 만화 장갑
+const GLOVE = 0xf6f1e4;
+const GLOVE_HOT = 0xffa08c; // 차지할수록 손이 달아오른다
+const GLOVE_FLASH = 0xffe14d;
+const HOSE = 0x24252d;
+const OUTLINE = 0.0055;
+const S = 1.35; // 장갑 크기
+
+interface Key {
+  t: number;
+  p: [number, number, number];
+  r: [number, number, number]; // x, y, z 회전
+  c: number; // 손가락 굽힘 (-0.5 젖힘 ~ 1.2 주먹)
+  hold?: boolean; // 이 키에서 속도 0 (뒤로 젖힌 끝, 휘두른 끝). 없으면 속도를 유지한 채 지나간다
+  w?: number; // 손목 꺾임(라디안). +면 손바닥 쪽으로 꺾음, -면 손등 쪽으로 젖힘
+}
+
+interface Anim {
+  keys: Key[];
+  dur: number;
+  t: number;
+  hitKeys?: Key[]; // 맞혔을 때 이걸로 바꿔 끼운다 (맞으면 얼굴에 막혀 손이 덜 넘어간다)
+}
+
+// 대기 자세: 손등이 바깥을 보게 옆으로 세우고, 손목은 곧게, 손가락은 쫙 편다
+const REST_R: Key = { t: 1, p: [0.27, -0.2, -0.54], r: [0.0, 0.25, -1.25], c: 0.1 };
+const REST_L: Key = { t: 1, p: [-0.27, -0.2, -0.54], r: [0.0, -0.25, 1.25], c: 0.1 };
+// 잡은 채: 주먹 쥔 손등이 위·바깥을 본다
+const HOLD_L: Key = { t: 1, p: [-0.1, -0.13, -0.6], r: [0.12, -0.15, 0.45], c: 1.1 };
+// 좌클릭: 주먹을 꽉 쥐면서 앞으로 쭉 내민다
+const GRAB_THRUST: Key = { t: 0.4, p: [-0.06, -0.12, -0.78], r: [0.12, -0.1, 0.4], c: 1.2 };
+const CHARGE_R: Key = { t: 0, p: [0.36, -0.1, -0.32], r: [0.15, -0.5, -1.57], c: -0.2, w: -0.7 };
+
+// ── 튜브 팔 ──────────────────────────────────
+const SEGS = 18;
+const RADIAL = 8;
+
+class Hose {
+  readonly mesh: THREE.Mesh;
+  private geo = new THREE.BufferGeometry();
+  private pos: Float32Array;
+  private nrm: Float32Array;
+  private pts: THREE.Vector3[] = [];
+  private t = new THREE.Vector3();
+  private n = new THREE.Vector3();
+  private b = new THREE.Vector3();
+  private d = new THREE.Vector3();
+
+  constructor(
+    parent: THREE.Object3D,
+    private radius: number,
+  ) {
+    const count = (SEGS + 1) * (RADIAL + 1);
+    this.pos = new Float32Array(count * 3);
+    this.nrm = new Float32Array(count * 3);
+    const idx: number[] = [];
+    for (let i = 0; i < SEGS; i++) {
+      for (let j = 0; j < RADIAL; j++) {
+        const a = i * (RADIAL + 1) + j;
+        const b = a + RADIAL + 1;
+        idx.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+    this.geo.setIndex(idx);
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('normal', new THREE.BufferAttribute(this.nrm, 3).setUsage(THREE.DynamicDrawUsage));
+    for (let i = 0; i <= SEGS; i++) this.pts.push(new THREE.Vector3());
+
+    this.mesh = new THREE.Mesh(this.geo, toonMat(HOSE));
+    this.mesh.frustumCulled = false;
+    const outline = new THREE.Mesh(this.geo, outlineMat(OUTLINE));
+    outline.frustumCulled = false;
+    this.mesh.add(outline);
+    parent.add(this.mesh);
+  }
+
+  // 3차 베지어 곡선을 따라 튜브를 다시 감는다
+  update(p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3: THREE.Vector3) {
+    for (let i = 0; i <= SEGS; i++) {
+      const u = i / SEGS;
+      const a = (1 - u) ** 3;
+      const b = 3 * (1 - u) ** 2 * u;
+      const c = 3 * (1 - u) * u * u;
+      const e = u ** 3;
+      this.pts[i].set(
+        a * p0.x + b * p1.x + c * p2.x + e * p3.x,
+        a * p0.y + b * p1.y + c * p2.y + e * p3.y,
+        a * p0.z + b * p1.z + c * p2.z + e * p3.z,
+      );
+    }
+    // 평행 이동 프레임: 튜브가 비틀리지 않게
+    this.t.subVectors(this.pts[1], this.pts[0]).normalize();
+    this.n.set(0, 1, 0);
+    if (Math.abs(this.t.y) > 0.9) this.n.set(1, 0, 0);
+    this.n.addScaledVector(this.t, -this.n.dot(this.t)).normalize();
+    for (let i = 0; i <= SEGS; i++) {
+      const prev = this.pts[Math.max(0, i - 1)];
+      const next = this.pts[Math.min(SEGS, i + 1)];
+      this.t.subVectors(next, prev).normalize();
+      this.n.addScaledVector(this.t, -this.n.dot(this.t)).normalize();
+      this.b.crossVectors(this.t, this.n);
+      // 어깨 쪽이 살짝 굵고 손목 쪽으로 가늘어진다
+      const r = this.radius * (1.12 - 0.2 * (i / SEGS));
+      for (let j = 0; j <= RADIAL; j++) {
+        const ang = (j / RADIAL) * Math.PI * 2;
+        this.d.copy(this.n).multiplyScalar(Math.cos(ang)).addScaledVector(this.b, Math.sin(ang));
+        const k = (i * (RADIAL + 1) + j) * 3;
+        this.pos[k] = this.pts[i].x + this.d.x * r;
+        this.pos[k + 1] = this.pts[i].y + this.d.y * r;
+        this.pos[k + 2] = this.pts[i].z + this.d.z * r;
+        this.nrm[k] = this.d.x;
+        this.nrm[k + 1] = this.d.y;
+        this.nrm[k + 2] = this.d.z;
+      }
+    }
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.normal.needsUpdate = true;
+  }
+}
+
+// ── 장갑 ─────────────────────────────────────
+interface Finger {
+  knuckle: THREE.Object3D;
+  bender: BendFinger;
+  spread: number; // 펴졌을 때 부채꼴로 벌어지는 각도
+  // 관성으로 휘는 양: 가속하면 뒤로 처지고, 멈추면 진행 방향으로 휘청 넘어갔다 돌아온다
+  fx: number; // 손바닥 쪽
+  fxv: number;
+  fy: number; // 옆쪽
+  fyv: number;
+  curl: number;
+  vel: number;
+  k: number; // 손가락마다 스프링 세기가 달라 시차를 두고 출렁인다
+}
+
+// 손가락은 손바닥 안쪽 깊이에서 시작해 뿌리가 파묻힌다 → 손바닥과 한 덩어리로 이어져 보인다
+// 뿌리는 굵고 끝으로 갈수록 살짝 가늘어지는 손가락. 굵은 뿌리가 손바닥에 묻혀 이음새 없이 이어진다
+function fingerShape(len: number, rBase: number, rTip: number) {
+  const pts: THREE.Vector2[] = [new THREE.Vector2(0, -rBase * 0.9)];
+  for (let i = 0; i <= 4; i++) {
+    const a = -Math.PI / 2 + (i / 4) * (Math.PI / 2);
+    pts.push(new THREE.Vector2(Math.cos(a) * rBase, Math.sin(a) * rBase * 0.9));
+  }
+  for (let i = 1; i <= 6; i++) {
+    const u = i / 6;
+    const e = u * u * (3 - 2 * u);
+    pts.push(new THREE.Vector2(rBase + (rTip - rBase) * e, len * u));
+  }
+  for (let i = 1; i <= 6; i++) {
+    const a = (i / 6) * (Math.PI / 2);
+    pts.push(new THREE.Vector2(Math.max(1e-4, Math.cos(a) * rTip), len + Math.sin(a) * rTip));
+  }
+  // y축으로 돌려 만든 뒤 -z(손끝 방향)로 눕히고, 손등 쪽으로 살짝 납작하게
+  return new THREE.LatheGeometry(pts, 12).rotateX(-Math.PI / 2).scale(1, 0.84, 1);
+}
+const FINGER_LEN = 0.088 * S;
+const THUMB_LEN = 0.054 * S;
+const fingerBase = fingerShape(FINGER_LEN, 0.026 * S, 0.0185 * S);
+const thumbBase = fingerShape(THUMB_LEN, 0.025 * S, 0.0185 * S);
+
+// 관절 없이 통째로 휘는 손가락. 매 프레임 정점을 원호를 따라 굽혀서 주먹을 쥔다
+class BendFinger {
+  readonly mesh: THREE.Mesh;
+  private geo: THREE.BufferGeometry;
+  private p0: Float32Array;
+  private n0: Float32Array;
+  private lastCurl = NaN;
+  private lastSide = NaN;
+
+  constructor(
+    base: THREE.BufferGeometry,
+    private len: number,
+    mat: THREE.Material,
+  ) {
+    this.geo = base.clone();
+    this.p0 = (base.attributes.position.array as Float32Array).slice();
+    this.n0 = (base.attributes.normal.array as Float32Array).slice();
+    (this.geo.attributes.position as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
+    (this.geo.attributes.normal as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
+    this.mesh = new THREE.Mesh(this.geo, mat);
+    this.mesh.frustumCulled = false;
+    const outline = new THREE.Mesh(this.geo, outlineMat(OUTLINE));
+    outline.frustumCulled = false;
+    this.mesh.add(outline);
+  }
+
+  // curl: 손바닥 쪽(-y)으로 말리는 각도, side: 옆(-x)으로 휘는 각도 (라디안).
+  // 두 값을 합친 방향으로 손가락 전체가 원호를 그리며 휜다
+  bend(curl: number, side = 0) {
+    if (Math.abs(curl - this.lastCurl) < 1e-3 && Math.abs(side - this.lastSide) < 1e-3) return;
+    this.lastCurl = curl;
+    this.lastSide = side;
+    const pos = this.geo.attributes.position.array as Float32Array;
+    const nrm = this.geo.attributes.normal.array as Float32Array;
+    const angle = Math.hypot(curl, side);
+    // u: 휘는 방향(단면 위의 단위 벡터), v: 그에 수직
+    const ux = angle > 1e-5 ? -side / angle : 0;
+    const uy = angle > 1e-5 ? -curl / angle : -1;
+    const vx = -uy;
+    const vy = ux;
+    const k = angle / this.len; // 곡률
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = this.p0[i];
+      const y = this.p0[i + 1];
+      const z = this.p0[i + 2];
+      const d = -z; // 손가락 뿌리에서 끝 방향으로의 거리
+      if (d <= 0 || Math.abs(k) < 1e-4) {
+        pos[i] = x;
+        pos[i + 1] = y;
+        pos[i + 2] = z;
+        nrm[i] = this.n0[i];
+        nrm[i + 1] = this.n0[i + 1];
+        nrm[i + 2] = this.n0[i + 2];
+        continue;
+      }
+      const dd = Math.min(d, this.len);
+      const over = d - dd; // 손끝 둥근 부분은 끝에서 곧게 이어 붙인다
+      const ph = k * dd;
+      const c = Math.cos(ph);
+      const sn = Math.sin(ph);
+      // 휘는 방향 기준 좌표 (a: 옆, b: 휘는 반대쪽)
+      const a = x * vx + y * vy;
+      const b = -(x * ux + y * uy);
+      // 중심선 위치 + 휘는 축으로 돌린 단면
+      const cb = -(1 - c) / k - sn * over;
+      const cz = -sn / k - c * over;
+      const b2 = cb + b * c;
+      pos[i] = a * vx - b2 * ux;
+      pos[i + 1] = a * vy - b2 * uy;
+      pos[i + 2] = cz - b * sn;
+      const nx0 = this.n0[i];
+      const ny0 = this.n0[i + 1];
+      const nz = this.n0[i + 2];
+      const na = nx0 * vx + ny0 * vy;
+      const nb = -(nx0 * ux + ny0 * uy);
+      const nb2 = nb * c + nz * sn;
+      nrm[i] = na * vx - nb2 * ux;
+      nrm[i + 1] = na * vy - nb2 * uy;
+      nrm[i + 2] = -nb * sn + nz * c;
+    }
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.normal.needsUpdate = true;
+  }
+}
+// 작고 납작한 손바닥 (손가락이 주인공)
+const palmGeo = new THREE.SphereGeometry(0.05 * S, 16, 10).scale(0.95, 0.5, 0.85).translate(0, 0, -0.045 * S);
+// 손목에 딱 붙는 얇은 말린 소매
+const cuffGeo = mergeGeometries([
+  new THREE.TorusGeometry(0.027 * S, 0.0075 * S, 8, 16).translate(0, 0, 0.006),
+  new THREE.CylinderGeometry(0.03 * S, 0.026 * S, 0.026 * S, 14).rotateX(Math.PI / 2).translate(0, 0, -0.008),
+]);
+
+const _q = new THREE.Quaternion();
+const _qi = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _v = new THREE.Vector3();
+const _d = new THREE.Vector3();
+const _t = new THREE.Vector3();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _p2 = new THREE.Vector3();
+const _p3 = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const _qw = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _ew = new THREE.Euler();
+const _m = new THREE.Matrix4();
+const _m2 = new THREE.Matrix4();
+const _one = new THREE.Vector3(1, 1, 1);
+const _white = new THREE.Color(GLOVE);
+const _hot = new THREE.Color(GLOVE_HOT);
+const _gold = new THREE.Color(GLOVE_FLASH);
+
+class Hand {
+  readonly root = new THREE.Object3D();
+  readonly mat: THREE.MeshToonMaterial;
+  readonly fingers: Finger[] = [];
+  private thumb: THREE.Object3D;
+  private thumbBend: BendFinger;
+  readonly pos = new THREE.Vector3(); // 애니메이션 위치
+  readonly rot = new THREE.Vector3();
+  curlTarget = 0.3;
+  anim: Anim | null = null;
+
+  // 출렁임 상태
+  readonly prevPos = new THREE.Vector3();
+  readonly vel = new THREE.Vector3();
+  readonly stretch = new THREE.Vector3();
+  squash = 0;
+  readonly elbow = new THREE.Vector3();
+  readonly elbowVel = new THREE.Vector3();
+  readonly shoulder: THREE.Vector3;
+  readonly hose: Hose;
+  private wobble = 0;
+  private wobbleVel = 0;
+  // 몸 반동: 점프·착지·대시 때 관성으로 늦게 따라오며 출렁이는 오프셋
+  private readonly tipPrev = new THREE.Vector3();
+  private readonly tipVel = new THREE.Vector3();
+  private readonly tipAcc = new THREE.Vector3();
+  private tipReady = 0;
+  // 손목 관성: 손이 멈출 때 손 전체가 진행 방향으로 꺾였다 돌아온다
+  snap = 0; // 동작이 정하는 손목 꺾임 (스냅)
+  private wx = 0; // 손바닥 쪽
+  private wxv = 0;
+  private wy = 0; // 옆쪽
+  private wyv = 0;
+  readonly jig = new THREE.Vector3();
+  readonly jigVel = new THREE.Vector3();
+  private readonly disp = new THREE.Vector3();
+
+  constructor(
+    readonly side: 1 | -1,
+    parent: THREE.Object3D,
+  ) {
+    this.mat = uniqueToonMat(GLOVE);
+    const glove = { outline: OUTLINE, cast: false, receive: false, mat: this.mat };
+
+    this.root.add(toonMesh(palmGeo, GLOVE, glove));
+    this.root.add(toonMesh(cuffGeo, GLOVE, glove));
+
+    // 손가락을 부채꼴로 쫙 벌린다 (만화 장갑처럼)
+    [0.03, 0, -0.03].forEach((x, i) => {
+      const knuckle = new THREE.Object3D();
+      knuckle.position.set(-x * S * side, 0, -0.045 * S);
+      const spread = x * side * 16;
+      knuckle.rotation.y = spread;
+      const bender = new BendFinger(fingerBase, FINGER_LEN, this.mat);
+      knuckle.add(bender.mesh);
+      if (i === 1) knuckle.scale.z = 1.06;
+      this.root.add(knuckle);
+      this.fingers.push({ knuckle, bender, spread, curl: 0.1, vel: 0, k: 420 - i * 60, fx: 0, fxv: 0, fy: 0, fyv: 0 });
+    });
+    this.thumb = new THREE.Object3D();
+    this.thumb.position.set(-side * 0.03 * S, -0.002, -0.03 * S);
+    this.thumb.rotation.set(0, side * 1.1, side * 0.3); // 엄지도 옆으로 크게 벌린다
+    this.thumbBend = new BendFinger(thumbBase, THUMB_LEN, this.mat);
+    this.thumb.add(this.thumbBend.mesh);
+    this.root.add(this.thumb);
+
+    this.root.matrixAutoUpdate = false;
+    parent.add(this.root);
+
+    this.shoulder = new THREE.Vector3(side * 0.5, -0.46, -0.08);
+    this.hose = new Hose(parent, 0.021);
+  }
+
+  kick(v: THREE.Vector3) {
+    this.elbowVel.add(v);
+  }
+
+  // 몸의 속도 변화(카메라 기준)를 받아 반대 방향으로 밀린다 = 관성
+  inertia(dv: THREE.Vector3) {
+    const h = tuning.hands;
+    this.jigVel.addScaledVector(dv, -h.jiggle * 0.16);
+    this.elbowVel.addScaledVector(dv, -h.jiggle * 0.16 * h.elbowLag);
+  }
+
+  update(dt: number) {
+    if (dt <= 0) {
+      this.compose(); // 히트스톱 중엔 출렁임도 멈춘다
+      return;
+    }
+    // 반동 스프링: 손마다 세기가 조금 달라 양손이 엇박으로 출렁인다
+    // 스프링은 잘게 쪼개서 적분한다: 프레임이 튀어도 터지지 않게
+    const n = Math.min(12, Math.ceil(dt / (1 / 120)));
+    const sd = dt / n;
+    const h = tuning.hands;
+    const k = h.stiffness * (this.side > 0 ? 1 : 0.85);
+    for (let i = 0; i < n; i++) {
+      this.jigVel.addScaledVector(this.jig, -k * sd).multiplyScalar(Math.exp(-h.damping * sd));
+      this.jig.addScaledVector(this.jigVel, sd);
+    }
+
+    // 속도 → 늘어남 (부드럽게). 반동까지 포함한 실제 화면 위치 기준
+    this.offset(this.disp);
+    this.vel.subVectors(this.disp, this.prevPos).divideScalar(dt);
+    this.prevPos.copy(this.disp);
+    const q = _q.setFromEuler(_e.set(this.rot.x, this.rot.y, this.rot.z, 'YXZ'));
+    _v.copy(this.vel).applyQuaternion(_qi.copy(q).invert()).multiplyScalar(0.07);
+    if (_v.length() > 0.45) _v.setLength(0.45);
+    this.stretch.lerp(_v, 1 - Math.exp(-22 * dt));
+    this.squash = damp(this.squash, 0, 9, dt);
+
+    // 손목 젤리: 속도에 끌려 살짝 뒤틀렸다 돌아온다
+    // 손가락 가운데 점의 가속도 (손 회전까지 포함) → 손 기준 좌표로
+    _v.set(0, 0, -0.1).applyQuaternion(q).add(this.disp);
+    if (this.tipReady > 0) {
+      _a.subVectors(_v, this.tipPrev).divideScalar(dt);
+      if (this.tipReady > 1) this.tipAcc.subVectors(_a, this.tipVel).divideScalar(dt).applyQuaternion(_qi);
+      this.tipVel.copy(_a);
+    }
+    this.tipPrev.copy(_v);
+    this.tipReady = Math.min(2, this.tipReady + 1);
+    const flex = tuning.hands.fingerFlex * 0.0065;
+    // 카툰식: 빨라질 때(가속도와 속도가 같은 방향)는 거의 안 휘고,
+    // 느려질 때(반대 방향)만 진행 방향으로 크게 휘청 넘어간다
+    _w.copy(this.tipVel).applyQuaternion(_qi);
+    const drag = tuning.hands.fingerDrag;
+    const ax = clamp(this.tipAcc.x, -600, 600) * (this.tipAcc.x * _w.x < 0 ? 1 : drag);
+    const ay = clamp(this.tipAcc.y, -600, 600) * (this.tipAcc.y * _w.y < 0 ? 1 : drag);
+
+    // 손가락 스프링
+    for (let i = 0; i < n; i++) {
+      this.wobbleVel += (-this.wobble * 260 - this.wobbleVel * 11 - this.stretch.x * 360) * sd;
+      this.wobble = clamp(this.wobble + this.wobbleVel * sd, -0.6, 0.6);
+      for (const f of this.fingers) {
+        f.vel += ((this.curlTarget - f.curl) * f.k - f.vel * 13) * sd;
+        f.curl = clamp(f.curl + f.vel * sd, -0.6, 1.3);
+        // 관성: 가속도 반대쪽으로 휜다 (+y로 가속 → 손바닥 쪽으로 처짐, +x로 가속 → -x로 처짐)
+        const fk = f.k * 0.6;
+        const fc = 2 * Math.sqrt(fk) * 0.3; // 덜 감쇠시켜서 한두 번 출렁이게
+        f.fxv += (ay * fk * flex - f.fx * fk - f.fxv * fc) * sd;
+        f.fx = clamp(f.fx + f.fxv * sd, -1.2, 1.2);
+        f.fyv += (ax * fk * flex - f.fy * fk - f.fyv * fc) * sd;
+        f.fy = clamp(f.fy + f.fyv * sd, -0.9, 0.9);
+      }
+      // 손목: 손가락보다 빨리 반응한다 → 손이 먼저 꺾이고 손가락이 한 박자 뒤 휘청 (2단 채찍)
+      const wk = 340;
+      const wc = 2 * Math.sqrt(wk) * 0.35;
+      const wg = tuning.hands.wristFlex * 0.004;
+      this.wxv += (ay * wk * wg - this.wx * wk - this.wxv * wc) * sd;
+      this.wx = clamp(this.wx + this.wxv * sd, -0.8, 0.8);
+      this.wyv += (ax * wk * wg - this.wy * wk - this.wyv * wc) * sd;
+      this.wy = clamp(this.wy + this.wyv * sd, -0.6, 0.6);
+    }
+    for (const f of this.fingers) {
+      // 뿌리에서 조금 꺾이고, 나머지는 손가락 전체가 둥글게 말린다 + 관성으로 휨
+      f.knuckle.rotation.x = -f.curl * 0.45;
+      const loose = 1 - clamp(f.curl, 0, 1) * 0.8; // 주먹 쥐면 덜 흐느적
+      f.bender.bend(f.curl * 2.3 + f.fx * loose, f.fy * loose);
+      // 주먹 쥘수록 부채꼴이 모인다
+      f.knuckle.rotation.y = f.spread * (1 - clamp(f.curl, 0, 1) * 0.8);
+    }
+    const tc = clamp(this.fingers[1].curl, -0.3, 1.2);
+    this.thumb.rotation.x = -tc * 0.5;
+    this.thumbBend.bend(Math.max(0, tc) * 1.4);
+    this.thumb.rotation.y = this.side * (1.1 - clamp(tc, 0, 1) * 0.6);
+
+    // 팔꿈치 스프링: 어깨와 손목 사이에서 처지고, 늦게 따라오며 출렁인다
+    _t.lerpVectors(this.shoulder, this.disp, 0.5);
+    _t.y -= 0.07;
+    _t.x += this.side * 0.05;
+    for (let i = 0; i < n; i++) {
+      this.elbowVel.addScaledVector(_a.subVectors(_t, this.elbow), 150 * sd);
+      this.elbowVel.multiplyScalar(Math.exp(-7 * sd));
+      this.elbow.addScaledVector(this.elbowVel, sd);
+    }
+
+    this.compose();
+  }
+
+  // 화면 위치 = 애니메이션 위치 + 반동. 반동은 멀어질수록 부드럽게 덜 가서 벽에 부딪힌 듯 멈추지 않는다
+  private offset(out: THREE.Vector3) {
+    const L = 0.1;
+    const m = this.jig.length();
+    const g = m > 1e-5 ? (Math.tanh(m / L) * L) / m : 1;
+    return out.copy(this.pos).addScaledVector(this.jig, g);
+  }
+
+  // 위치·회전 + 속도 방향 늘어남 + 맞을 때 찌그러짐을 행렬 하나로
+  compose() {
+    const flop = clamp(this.jigVel.y * 0.5, -0.5, 0.5); // 위아래로 흔들릴 때 손목이 낭창하게 꺾인다
+    const q = _q.setFromEuler(_e.set(this.rot.x - flop, this.rot.y + this.wobble * 0.5, this.rot.z + this.wobble * 0.3, 'YXZ'));
+    const s = this.stretch.length();
+    _m.identity();
+    if (s > 1e-4) {
+      const d = _d.copy(this.stretch).divideScalar(s);
+      const k = s * 0.45;
+      // (1-k)I + (s+k)ddᵀ : d 방향으로 늘이고 나머지는 살짝 홀쭉하게
+      const a = 1 - k;
+      const b = s + k;
+      _m.set(
+        a + b * d.x * d.x, b * d.x * d.y, b * d.x * d.z, 0,
+        b * d.y * d.x, a + b * d.y * d.y, b * d.y * d.z, 0,
+        b * d.z * d.x, b * d.z * d.y, a + b * d.z * d.z, 0,
+        0, 0, 0, 1,
+      );
+    }
+    const sq = this.squash;
+    _m2.makeScale(1 + sq * 0.3, 1 - sq * 0.35, 1 - sq * 0.12);
+    _m.multiply(_m2);
+    const at = this.offset(this.disp);
+    // 손목 꺾임은 장갑에만 (팔 호스 방향은 그대로) — 원점이 소맷단이라 손목을 축으로 돈다
+    _qw.setFromEuler(_ew.set(-(this.wx + this.snap), this.wy, 0));
+    this.root.matrix.compose(at, _q2.copy(q).multiply(_qw), _one).multiply(_m);
+    this.root.matrixWorldNeedsUpdate = true;
+
+    // 팔: 어깨 → 팔꿈치 → 손목(장갑 소맷단 안쪽)
+    const back = _b.set(0, 0, 1).applyQuaternion(q);
+    // 손목에서 살짝 꺾여 팔꿈치 쪽으로 자연스럽게 이어지게
+    _a.subVectors(this.elbow, at).normalize();
+    _p2.copy(at).addScaledVector(back, 0.06).addScaledVector(_a, 0.07);
+    _p3.copy(at).addScaledVector(back, 0.015);
+    this.hose.update(this.shoulder, this.elbow, _p2, _p3);
+  }
+}
+
+// 키 사이를 허밋 곡선으로 잇는다. 중간 키(맞는 순간 등)는 속도를 유지한 채 통과하고,
+// 처음·끝·hold 키에서만 멈춘다 → 휘두르다 중간에 멈칫하지 않는다
+function slope(keys: Key[], k: number, get: (key: Key) => number) {
+  if (k <= 0 || k >= keys.length - 1 || keys[k].hold) return 0;
+  const a = keys[k - 1];
+  const b = keys[k + 1];
+  return (get(b) - get(a)) / Math.max(1e-4, b.t - a.t);
+}
+
+function sample(keys: Key[], t: number, out: Key) {
+  let i = 0;
+  while (i < keys.length - 2 && t > keys[i + 1].t) i++;
+  const a = keys[i];
+  const b = keys[i + 1];
+  const h = Math.max(1e-4, b.t - a.t);
+  const u = clamp((t - a.t) / h, 0, 1);
+  const u2 = u * u;
+  const u3 = u2 * u;
+  const h00 = 2 * u3 - 3 * u2 + 1;
+  const h10 = u3 - 2 * u2 + u;
+  const h01 = -2 * u3 + 3 * u2;
+  const h11 = u3 - u2;
+  const herm = (get: (key: Key) => number) =>
+    h00 * get(a) + h10 * h * slope(keys, i, get) + h01 * get(b) + h11 * h * slope(keys, i + 1, get);
+  for (let j = 0; j < 3; j++) {
+    out.p[j] = herm((k) => k.p[j]);
+    out.r[j] = herm((k) => k.r[j]);
+  }
+  out.c = herm((k) => k.c);
+  out.w = herm((k) => k.w ?? 0);
+  return out;
+}
+
+const tmp: Key = { t: 0, p: [0, 0, 0], r: [0, 0, 0], c: 0, w: 0 };
+
+export class Hands {
+  readonly rig = new THREE.Object3D();
+  readonly right: Hand;
+  readonly left: Hand;
+  private holding = false;
+  private charging = 0; // 차지 진행도 0~1
+  private isCharging = false;
+  private flashT = 0;
+  private bobT = 0;
+  private bobAmt = 0;
+  private sway = new THREE.Vector2();
+  private prevBodyVel = new THREE.Vector3();
+  private hasBodyVel = false;
+  private _dv = new THREE.Vector3();
+  private pendingDv = new THREE.Vector3(); // 한 프레임에 몰아서 주지 않고 몇 프레임에 나눠 준다
+
+  constructor(scene: THREE.Scene) {
+    scene.add(this.rig);
+    this.right = new Hand(1, this.rig);
+    this.left = new Hand(-1, this.rig);
+    for (const [h, k] of [
+      [this.right, REST_R],
+      [this.left, REST_L],
+    ] as const) {
+      h.pos.set(...k.p);
+      h.prevPos.copy(h.pos);
+      h.rot.set(...k.r);
+      h.curlTarget = k.c;
+      h.elbow.lerpVectors(h.shoulder, h.pos, 0.5);
+      h.compose();
+    }
+  }
+
+  private play(h: Hand, keys: Key[], dur: number, hitKeys?: Key[]) {
+    // 첫 키를 현재 자세로 바꿔 끊김 없이 이어지게 한다
+    const first: Key = { t: 0, p: [h.pos.x, h.pos.y, h.pos.z], r: [h.rot.x, h.rot.y, h.rot.z], c: h.curlTarget, w: h.snap };
+    h.anim = {
+      keys: [first, ...keys.filter((k) => k.t > 0)],
+      dur,
+      t: 0,
+      hitKeys: hitKeys && [first, ...hitKeys.filter((k) => k.t > 0)],
+    };
+  }
+
+  // 오른손 싸대기 (정타 / 손등치기). contact = 손이 화면 가운데를 지나는 시점(0~1)
+  slap(back: boolean, swingDur: number, contact: number) {
+    // 맞는 시각은 그대로 두고, 휘두른 뒤 돌아오는 시간만 늘린다
+    const dur = swingDur * 1.5;
+    const c = contact / 1.5;
+    // 뒤로 젖힘 → 가운데(맞는 순간) → 휘두른 끝. 끝 자세만 맞았는지에 따라 다르다
+    // 손목 스냅: 팔이 뻗어 나가는 동안 손목은 뒤로 젖힌 채 끌려오다가(lag),
+    // 맞기 직전 마지막 순간에 안쪽으로 확 꺾여 손끝 속도를 최대로 만든다.
+    // 정타는 손바닥이 앞장서니 +쪽, 손등치기는 손등이 앞장서니 -쪽으로 꺾는다
+    const [windup, lag, contactKey, hitEnd, missEnd]: Key[] = back
+      ? [
+          // 손등치기: 왼쪽으로 젖혔다가 오른쪽으로
+          { t: c * 0.5, p: [-0.36, -0.04, -0.34], r: [0.15, 0.55, -1.57], c: 0, hold: true, w: 0.65 },
+          { t: c * 0.82, p: [-0.14, -0.06, -0.56], r: [0.12, 0.2, -1.57], c: 0, w: 0.6 },
+          { t: c, p: [0.0, -0.07, -0.64], r: [0.1, -0.05, -1.57], c: -0.15, w: -0.35 },
+          { t: c + 0.3, p: [0.5, -0.3, -0.54], r: [0.05, -0.75, -1.45], c: 0, hold: true, w: -0.1 },
+          // 헛치면 막아 주는 게 없어 손목까지 끝까지 꺾여 손이 오른쪽으로 눕는다
+          { t: c + 0.34, p: [0.58, -0.33, -0.5], r: [0.0, -1.15, -1.45], c: 0.05, hold: true, w: -1.0 },
+        ]
+      : [
+          // 정타: 오른쪽으로 젖혔다가 왼쪽으로
+          { t: c * 0.5, p: [0.54, -0.02, -0.28], r: [0.15, -0.55, -1.57], c: -0.1, hold: true, w: -0.65 },
+          { t: c * 0.82, p: [0.18, -0.06, -0.56], r: [0.12, -0.2, -1.57], c: -0.1, w: -0.6 },
+          { t: c, p: [0.02, -0.07, -0.64], r: [0.1, 0.05, -1.57], c: -0.1, w: 0.35 },
+          // 맞으면 얼굴에 막혀 손목이 덜 꺾인 채 세워져 끝난다
+          { t: c + 0.3, p: [-0.48, -0.3, -0.56], r: [0.05, 0.75, -1.45], c: 0, hold: true, w: 0.1 },
+          // 헛치면 손목까지 끝까지 꺾여 손이 왼쪽으로 눕는다
+          { t: c + 0.34, p: [-0.56, -0.34, -0.5], r: [0.0, 1.15, -1.4], c: 0.05, hold: true, w: 1.0 },
+        ];
+    this.play(this.right, [windup, lag, contactKey, missEnd, { ...REST_R }], dur, [windup, lag, contactKey, hitEnd, { ...REST_R }]);
+  }
+
+  chargeStart() {
+    this.isCharging = true;
+    this.play(this.right, [{ ...CHARGE_R, t: 1 }], 0.12);
+  }
+
+  chargeLevel(c: number) {
+    this.charging = c;
+  }
+
+  // 차지 싸대기 발사. contact 시점에 손바닥이 얼굴 위치를 지난다.
+  chargeRelease(dur: number, contact: number) {
+    this.isCharging = false;
+    this.charging = 0;
+    this.play(
+      this.right,
+      [
+        { t: contact * 0.7, p: [0.2, -0.07, -0.56], r: [0.12, -0.2, -1.57], c: -0.2, w: -0.6 }, // 손목은 아직 젖힌 채
+        { t: contact, p: [0.02, -0.06, -0.66], r: [0.1, 0.05, -1.57], c: -0.2, w: 0.4 }, // 마지막 순간 스냅
+        // 풀스윙: 왼쪽 아래 끝까지 휘둘러 나갔다가 돌아온다
+        { t: contact + 0.28, p: [-0.5, -0.32, -0.54], r: [0.05, 0.9, -1.4], c: 0, hold: true, w: 0.5 },
+        { ...REST_R },
+      ],
+      dur,
+    );
+    this.right.kick(new THREE.Vector3(0.6, 0.5, 0));
+  }
+
+  chargeCancel() {
+    this.isCharging = false;
+    this.charging = 0;
+    this.play(this.right, [{ ...REST_R }], 0.15);
+  }
+
+  flash() {
+    this.flashT = 0.18;
+  }
+
+  // 맞히는 순간: 손이 납작하게 찌그러지고 팔이 출렁인다
+  impact(strength: number) {
+    const h = this.right;
+    // 맞혔으면 휘두른 끝 자세를 '막힌' 쪽으로 바꾼다 (히트스톱 중이라 바뀌는 순간이 안 보인다)
+    if (h.anim?.hitKeys) {
+      h.anim.keys = h.anim.hitKeys;
+      h.anim.hitKeys = undefined;
+    }
+    h.squash = Math.max(h.squash, 0.35 + strength * 0.65);
+    h.kick(new THREE.Vector3(rand(-1, 1), 0.6 + strength, rand(-0.5, 0.5)).multiplyScalar(0.8 + strength * 2.2));
+    for (const f of h.fingers) f.vel -= 8 + strength * 22;
+  }
+
+  grab() {
+    this.holding = true;
+    this.play(this.left, [{ ...GRAB_THRUST, t: 0.5 }, { ...HOLD_L }], 0.2);
+    this.left.kick(new THREE.Vector3(0.3, 0.2, -1.6));
+  }
+
+  grabMiss() {
+    this.play(
+      this.left,
+      [
+        { ...GRAB_THRUST },
+        { t: 0.62, p: [-0.07, -0.13, -0.74], r: [0.12, -0.1, 0.4], c: 1.15 }, // 허공을 꽉 쥔 채 잠깐 멈춤
+        { ...REST_L },
+      ],
+      0.42,
+    );
+    this.left.kick(new THREE.Vector3(0.3, 0.2, -1.6));
+  }
+
+  // 성한 적을 잡으려다 뿌리쳐짐
+  shrugged() {
+    this.play(
+      this.left,
+      [
+        { ...GRAB_THRUST, t: 0.3 },
+        { t: 0.5, p: [-0.34, -0.32, -0.26], r: [0.5, -0.5, 0.9], c: 0.4 },
+        { ...REST_L },
+      ],
+      0.42,
+    );
+    this.left.kick(new THREE.Vector3(-1.2, -0.8, 0.6));
+  }
+
+  throwHeld() {
+    this.holding = false;
+    this.play(this.left, [{ t: 0.35, p: [-0.02, -0.1, -0.74], r: [0.2, -0.1, 0.6], c: -0.3 }, { ...REST_L }], 0.32);
+  }
+
+  // 차지 싸대기로 날려 보낸 뒤 왼손을 놓는다
+  letGo() {
+    this.holding = false;
+    this.play(this.left, [{ t: 0.4, p: [-0.16, -0.18, -0.6], r: [0.2, -0.2, 0.7], c: -0.3 }, { ...REST_L }], 0.3);
+  }
+
+  update(
+    simDt: number,
+    realDt: number,
+    moveSpeed: number,
+    grounded: boolean,
+    mouse: { x: number; y: number },
+    shake: THREE.Vector3,
+    bodyVel: THREE.Vector3,
+    yaw: number,
+  ) {
+    // 몸 속도 변화를 카메라 기준으로 바꿔 양손에 관성으로 전달
+    if (simDt > 0) {
+      if (this.hasBodyVel) {
+        const dx = bodyVel.x - this.prevBodyVel.x;
+        const dz = bodyVel.z - this.prevBodyVel.z;
+        const c = Math.cos(yaw);
+        const sn = Math.sin(yaw);
+        const side = tuning.hands.sideJiggle;
+        this.pendingDv.x += (dx * c - dz * sn) * side;
+        this.pendingDv.y += bodyVel.y - this.prevBodyVel.y;
+        this.pendingDv.z += (dx * sn + dz * c) * side;
+        // 착지+점프처럼 충격이 겹쳐도 쌓이기만 하지 않게 부드럽게 눌러 담는다
+        const m = this.pendingDv.length();
+        if (m > 1e-4) this.pendingDv.multiplyScalar((Math.tanh(m / 9) * 9) / m);
+        // 약 0.05초에 걸쳐 흘려보낸다 → 속도가 한 프레임에 뒤집히지 않아 동작이 끊겨 보이지 않는다
+        this._dv.copy(this.pendingDv).multiplyScalar(1 - Math.exp(-simDt / 0.05));
+        this.pendingDv.sub(this._dv);
+        this.right.inertia(this._dv);
+        this.left.inertia(this._dv);
+      }
+      this.prevBodyVel.copy(bodyVel);
+      this.hasBodyVel = true;
+    }
+
+    // 걸을 때 흔들림, 마우스를 돌릴 때 손이 살짝 늦게 따라옴
+    // 걷기 흔들림은 공중에서 서서히 잦아들고 착지하면 서서히 돌아온다 (뚝 끊기면 손이 순간이동해 보인다)
+    this.bobT += simDt * moveSpeed * 1.6 * this.bobAmt;
+    this.bobAmt = damp(this.bobAmt, Math.min(1, moveSpeed / 6.5) * (grounded ? 1 : 0), grounded ? 6 : 3, simDt);
+    const bobAmt = this.bobAmt;
+    this.sway.x = damp(this.sway.x, clamp(-mouse.x * 0.0006, -0.05, 0.05), 10, realDt);
+    this.sway.y = damp(this.sway.y, clamp(mouse.y * 0.0006, -0.05, 0.05), 10, realDt);
+    this.rig.position.set(
+      this.sway.x + Math.sin(this.bobT) * 0.012 * bobAmt + shake.x * 0.25,
+      this.sway.y + Math.abs(Math.cos(this.bobT)) * 0.014 * bobAmt + shake.y * 0.25,
+      0,
+    );
+
+    this.animate(this.right, simDt, this.isCharging ? CHARGE_R : REST_R);
+    this.animate(this.left, simDt, this.holding ? HOLD_L : REST_L);
+
+    // 차지 중 손 떨림
+    if (this.isCharging && !this.right.anim) {
+      const j = this.charging * this.charging * 0.012;
+      this.right.pos.x += rand(-j, j);
+      this.right.pos.y += rand(-j, j);
+    }
+
+    this.right.update(simDt);
+    this.left.update(simDt);
+
+    // 차지할수록 장갑이 달아오르고, 퍼펙트 순간엔 금빛으로 번쩍
+    this.flashT = Math.max(0, this.flashT - realDt);
+    const m = this.right.mat;
+    if (this.flashT > 0) m.color.lerpColors(_white, _gold, this.flashT / 0.18);
+    else m.color.lerpColors(_white, _hot, this.isCharging ? this.charging * 0.7 : 0);
+  }
+
+  private animate(h: Hand, dt: number, rest: Key) {
+    if (h.anim) {
+      const a = h.anim;
+      a.t += dt;
+      const u = Math.min(1, a.t / a.dur);
+      sample(a.keys, u, tmp);
+      h.pos.set(...tmp.p);
+      h.rot.set(...tmp.r);
+      h.curlTarget = tmp.c;
+      h.snap = tmp.w ?? 0;
+      if (u >= 1) h.anim = null;
+    } else {
+      const r = 16;
+      h.pos.x = damp(h.pos.x, rest.p[0], r, dt);
+      h.pos.y = damp(h.pos.y, rest.p[1], r, dt);
+      h.pos.z = damp(h.pos.z, rest.p[2], r, dt);
+      h.rot.x = damp(h.rot.x, rest.r[0], r, dt);
+      h.rot.y = damp(h.rot.y, rest.r[1], r, dt);
+      h.rot.z = damp(h.rot.z, rest.r[2], r, dt);
+      h.curlTarget = rest.c;
+      h.snap = damp(h.snap, rest.w ?? 0, r, dt);
+    }
+  }
+}

@@ -1,0 +1,113 @@
+import GUI from 'lil-gui';
+import { tuning } from './tuning';
+
+export interface Stats {
+  fps: number;
+  drawCalls: number;
+  triangles: number;
+  bodies: number;
+  pixelRatio: number;
+}
+
+// 튜닝용 패널. 기본은 숨김, ` 키로 연다.
+export function createPanel(stats: Stats, onReset: () => void) {
+  const gui = new GUI({ title: 'tuning', width: 300 });
+  gui.hide();
+
+  const st = gui.addFolder('stats');
+  st.add(stats, 'fps').listen().disable();
+  st.add(stats, 'drawCalls').listen().disable();
+  st.add(stats, 'triangles').listen().disable();
+  st.add(stats, 'bodies').listen().disable();
+  st.add(stats, 'pixelRatio').listen().disable();
+
+  const fx = gui.addFolder('fx');
+  const f = tuning.fx;
+  fx.add(f, 'hitstop');
+  fx.add(f, 'hitstopMin', 0, 0.1, 0.005);
+  fx.add(f, 'hitstopMax', 0, 0.4, 0.005);
+  fx.add(f, 'impactFrame');
+  fx.add(f, 'impactFrameThreshold', 0, 1, 0.05);
+  fx.add(f, 'impactFrameTime', 0.016, 0.2, 0.004);
+  fx.add(f, 'shockwave');
+  fx.add(f, 'speedLines');
+  fx.add(f, 'shake');
+  fx.add(f, 'shakeMax', 0, 2, 0.05);
+  fx.add(f, 'fovKick');
+  fx.add(f, 'fovKickMax', 0, 30, 1);
+  fx.add(f, 'slowmo');
+  fx.add(f, 'slowmoThreshold', 0, 1, 0.05);
+  fx.add(f, 'slowmoScale', 0.05, 1, 0.05);
+  fx.add(f, 'slowmoTime', 0, 1.5, 0.05);
+  fx.add(f, 'reaction');
+  fx.add(f, 'particles');
+  fx.add(f, 'decals');
+  fx.add(f, 'sound');
+  fx.add(f, 'volume', 0, 1, 0.05);
+
+  const hd = gui.addFolder('hands');
+  const h = tuning.hands;
+  hd.add(h, 'jiggle', 0, 3, 0.05);
+  hd.add(h, 'stiffness', 30, 400, 5);
+  hd.add(h, 'damping', 0, 20, 0.5);
+  hd.add(h, 'elbowLag', 0, 4, 0.1);
+  hd.add(h, 'sideJiggle', 0, 1.5, 0.05);
+  hd.add(h, 'fingerFlex', 0, 3, 0.05);
+  hd.add(h, 'fingerDrag', 0, 1, 0.05);
+  hd.add(h, 'wristFlex', 0, 3, 0.05);
+
+  const sl = gui.addFolder('slap');
+  const s = tuning.slap;
+  sl.add(s, 'reach', 1, 3.5, 0.05);
+  sl.add(s, 'swingTime', 0.08, 0.5, 0.01);
+  sl.add(s, 'hitDelay', 0, 0.2, 0.005);
+  sl.add(s, 'comboWindow', 0.1, 1.5, 0.05);
+  sl.add(s, 'quickStrength', 0, 1, 0.01);
+  sl.add(s, 'quickKnockback', 0, 10, 0.1);
+  sl.add(s, 'level1Time', 0.05, 1, 0.01);
+  sl.add(s, 'fullTime', 0.2, 2, 0.01);
+  sl.add(s, 'perfectWindow', 0.03, 0.5, 0.01);
+  sl.add(s, 'level1Strength', 0, 1, 0.01);
+  sl.add(s, 'level2Strength', 0, 1, 0.01);
+  sl.add(s, 'perfectStrength', 0, 1, 0.01);
+  sl.add(s, 'throwStrength', 0, 1, 0.01);
+  sl.add(s, 'launchSpeedMin', 0, 30, 0.5);
+  sl.add(s, 'launchSpeedMax', 5, 70, 0.5);
+  sl.add(s, 'launchLift', -0.2, 0.8, 0.01);
+
+  const dm = gui.addFolder('dummy');
+  const d = tuning.dummy;
+  dm.add(d, 'stunTime', 0.5, 8, 0.1);
+  dm.add(d, 'flightGravityScale', 0, 2, 0.05);
+  dm.add(d, 'flightDamping', 0, 3, 0.05);
+  dm.add(d, 'ragdollSpeed', 0.5, 10, 0.1);
+  dm.add(d, 'ragdollTime', 0.5, 6, 0.1);
+  dm.add(d, 'maxRagdolls', 1, 12, 1);
+
+  const co = gui.addFolder('collide');
+  const c = tuning.collide;
+  co.add(c, 'breakSpeed', 0, 20, 0.5);
+  co.add(c, 'breakKeep', 0, 1, 0.02);
+  co.add(c, 'wallSpeed', 0, 20, 0.5);
+  co.add(c, 'chainTransfer', 0, 1.5, 0.05);
+  co.add(c, 'chainKeep', 0, 1, 0.05);
+
+  const pl = gui.addFolder('player');
+  const p = tuning.player;
+  pl.add(p, 'speed', 1, 15, 0.1);
+  pl.add(p, 'dashSpeed', 5, 40, 0.5);
+  pl.add(p, 'chargeMoveScale', 0, 1, 0.05);
+  pl.add(p, 'mouseSensitivity', 0.0005, 0.006, 0.0001);
+
+  gui.add({ reset: onReset }, 'reset');
+  for (const folder of [sl, dm, co, pl]) folder.close();
+
+  return {
+    toggle() {
+      if (gui._hidden) {
+        gui.show();
+        document.exitPointerLock();
+      } else gui.hide();
+    },
+  };
+}
