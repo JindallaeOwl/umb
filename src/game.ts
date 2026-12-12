@@ -131,6 +131,7 @@ export class Game {
     this.gfx.renderer.info.autoReset = false;
     // 개발 모드에서만 자동 테스트용으로 노출
     if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = this;
+    await this.gfx.warmup();
     this.loop.start();
   }
 

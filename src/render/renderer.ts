@@ -4,6 +4,11 @@ import { PostFX } from './post';
 
 const MAX_PIXEL_RATIO = 1.5;
 const MIN_PIXEL_RATIO = 0.75;
+// 화면 배율(노트북은 보통 125~150%)과 상관없이 1배로 시작한다. 내장 그래픽(Iris Xe)에선 1.5배면 픽셀이 2.25배라 버겁다.
+// 여유가 많으면(평균 70fps 이상) 최대 1.5배까지 조금씩 올린다
+const START_PIXEL_RATIO = 1;
+const STEP_DOWN = 0.25; // 느릴 때는 한 번에 크게 내려 버벅이는 시간을 줄인다(내릴 때마다 버퍼를 다시 만들어 멈칫한다)
+const STEP_UP = 0.1;
 
 export class Graphics {
   readonly renderer: THREE.WebGLRenderer;
@@ -22,7 +27,7 @@ export class Graphics {
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
-    this.pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO);
+    this.pixelRatio = Math.min(window.devicePixelRatio, START_PIXEL_RATIO);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
@@ -100,13 +105,43 @@ export class Graphics {
     }
     const cap = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO);
     if (this.slowTime > 1.5 && this.pixelRatio > MIN_PIXEL_RATIO) {
-      this.pixelRatio = Math.max(MIN_PIXEL_RATIO, this.pixelRatio - 0.1);
+      this.pixelRatio = Math.max(MIN_PIXEL_RATIO, this.pixelRatio - STEP_DOWN);
       this.slowTime = 0;
       this.resize();
     } else if (this.fastTime > 4 && this.pixelRatio < cap) {
-      this.pixelRatio = Math.min(cap, this.pixelRatio + 0.1);
+      this.pixelRatio = Math.min(cap, this.pixelRatio + STEP_UP);
       this.fastTime = 0;
       this.resize();
+    }
+  }
+
+  // 셰이더 예열: 처음 등장하는 순간(첫 싸대기·첫 벽꿍 등) 컴파일되며 멈칫하지 않게 시작할 때 전부 미리 컴파일한다.
+  // 숨겨 둔 것(파티클·자국·표정·벽 조각 등)도 잠깐 보이게 해서 같이 컴파일하고 되돌린다
+  async warmup() {
+    const hidden: THREE.Object3D[] = [];
+    for (const sc of [this.scene, this.handScene])
+      sc.traverse((o) => {
+        if (!o.visible) {
+          hidden.push(o);
+          o.visible = true;
+        }
+      });
+    // 실제로 그리는 후처리 버퍼에 대고 컴파일해야 같은 셰이더 변형이 나온다(화면에 바로 그리면 색 공간이 달라 다른 변형)
+    // 그 버퍼에 한 번 실제로 그려서 그림자용 재질까지 만든다. 화면에 나가지 않는 버퍼라 보이지 않는다
+    const target = (this.composer as unknown as { inputBuffer: THREE.WebGLRenderTarget }).inputBuffer;
+    const r = this.renderer;
+    try {
+      r.setRenderTarget(target);
+      await r.compileAsync(this.scene, this.camera);
+      await r.compileAsync(this.handScene, this.handCamera);
+      r.setRenderTarget(target);
+      r.render(this.scene, this.camera);
+      r.render(this.handScene, this.handCamera);
+    } catch (e) {
+      console.warn('셰이더 예열 실패', e);
+    } finally {
+      r.setRenderTarget(null);
+      for (const o of hidden) o.visible = false;
     }
   }
 
