@@ -86,6 +86,12 @@ export class Dummy {
 
   private stateTime = 0;
   private sinceHit = 99;
+  // 멱살 잡힘: 멀쩡하면 버둥대다 빠져나가고, 얼얼하면 오래 잡혀 있다
+  private gripLeft = 0; // 빠져나가기까지 남은 시간
+  private gripMax = 1;
+  private dazedGrab = false;
+  private regrabCooldown = 0;
+  escapeReady = false;
   private prevC = new THREE.Vector3();
   private currC = new THREE.Vector3();
   private yaw = 0;
@@ -233,7 +239,14 @@ export class Dummy {
   }
 
   get canGrab() {
-    return this.state === 'stunned';
+    return this.standing && this.regrabCooldown <= 0;
+  }
+
+  // 버둥대는 세기 0~1 (빠져나가기 직전일수록 세다)
+  get struggle() {
+    if (this.state !== 'grabbed') return 0;
+    if (this.dazedGrab) return 0.12;
+    return 0.35 + 0.65 * (1 - this.gripLeft / this.gripMax);
   }
 
   get standing() {
@@ -301,8 +314,13 @@ export class Dummy {
 
   // 멱살 잡기
   grab() {
+    const d = tuning.dummy;
+    this.dazedGrab = this.state === 'stunned';
+    this.gripMax = this.dazedGrab ? d.grabHoldDazed : d.grabHoldFresh;
+    this.gripLeft = this.gripMax;
+    this.escapeReady = false;
     this.setState('grabbed');
-    this.stars.visible = true;
+    this.stars.visible = this.dazedGrab;
     this.capsule.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
     this.collider.setCollisionGroups(GROUPS.dummyHeld);
   }
@@ -315,6 +333,32 @@ export class Dummy {
   release() {
     this.capsule.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
     this.collider.setCollisionGroups(GROUPS.dummy);
+    this.escapeReady = false;
+  }
+
+  // 잡힌 채로 맞음: 조금 더 붙잡아 두고, 얼얼해질 만큼 맞으면 오래 잡혀 있게 된다
+  heldHit() {
+    if (this.state !== 'grabbed' || this.dazedGrab) return;
+    const d = tuning.dummy;
+    this.stun += 1;
+    if (this.stun >= this.type.stunMax) {
+      this.stun = this.type.stunMax;
+      this.dazedGrab = true;
+      this.gripMax = this.gripLeft = d.grabHoldDazed;
+      this.stars.visible = true;
+    } else {
+      this.gripLeft = Math.min(this.gripMax, this.gripLeft + d.grabHitExtend);
+    }
+  }
+
+  // 뿌리치고 빠져나간다: 잡은 사람 반대쪽으로 튕겨 나간다
+  breakFree(away: THREE.Vector3) {
+    this.release();
+    this.setState('idle');
+    this.stars.visible = false;
+    this.regrabCooldown = 0.5;
+    this.capsule.setLinvel({ x: away.x * 3.2, y: 1.6, z: away.z * 3.2 }, true);
+    this.tiltVel += (Math.random() < 0.5 ? -1 : 1) * 4;
   }
 
   // 날려 보내기
@@ -449,7 +493,20 @@ export class Dummy {
     this.sinceHit += dt;
     const d = tuning.dummy;
 
+    this.regrabCooldown = Math.max(0, this.regrabCooldown - dt);
     switch (this.state) {
+      case 'grabbed':
+        // 얼얼하게 잡힌 채로 시간이 다 되면 정신 차리고 버둥대기 시작
+        this.gripLeft -= dt;
+        if (this.gripLeft <= 0) {
+          if (this.dazedGrab) {
+            this.dazedGrab = false;
+            this.stun = 0;
+            this.stars.visible = false;
+            this.gripMax = this.gripLeft = d.grabHoldFresh;
+          } else this.escapeReady = true;
+        }
+        break;
       case 'idle':
         if (this.sinceHit > d.stunDecayDelay) this.stun = Math.max(0, this.stun - dt);
         break;
@@ -577,10 +634,14 @@ export class Dummy {
       pose.headPitch = -0.4;
       this.visualQ.slerp(target, 1 - Math.exp(-18 * dt));
     } else if (this.state === 'grabbed') {
-      pose.armUp = 0.25 + Math.sin(this.time * 14) * 0.2;
-      pose.armOut = 1.1 + Math.sin(this.time * 17) * 0.35;
-      pose.legSwing = Math.sin(this.time * 9) * 0.35;
-      pose.headPitch = -0.25;
+      // 버둥댈수록 팔다리를 더 빠르고 크게 휘젓고 몸을 비튼다
+      const st = this.struggle;
+      const f = 0.6 + st * 1.2;
+      pose.armUp = 0.25 + Math.sin(this.time * 14 * f) * (0.1 + st * 0.5);
+      pose.armOut = 1.1 + Math.sin(this.time * 17 * f) * (0.15 + st * 0.6);
+      pose.legSwing = Math.sin(this.time * 9 * f) * (0.15 + st * 0.6);
+      pose.headPitch = this.dazedGrab ? 0.3 : -0.25;
+      this.tilt += Math.sin(this.time * 21 * f) * dt * st * 6;
       this.visualQ.slerp(target, 1 - Math.exp(-25 * dt));
     } else {
       if (this.state === 'stunned') {

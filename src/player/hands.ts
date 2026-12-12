@@ -541,6 +541,7 @@ export class Hands {
   readonly right: Hand;
   readonly left: Hand;
   private holding = false;
+  struggle = 0; // 잡은 적이 버둥대는 세기 → 왼손이 끌려다닌다
   private charging = 0; // 차지 진행도 0~1
   private isCharging = false;
   private flashT = 0;
@@ -695,6 +696,20 @@ export class Hands {
     this.left.kick(new THREE.Vector3(-1.2, -0.8, 0.6));
   }
 
+  // 잡은 적이 뿌리치고 빠져나감
+  escaped() {
+    this.holding = false;
+    this.play(
+      this.left,
+      [
+        { t: 0.25, p: [-0.3, -0.24, -0.4], r: [0.4, -0.45, 0.9], c: 0.2 },
+        { ...REST_L },
+      ],
+      0.4,
+    );
+    this.left.kick(new THREE.Vector3(-1.4, -0.6, 1.2));
+  }
+
   throwHeld() {
     this.holding = false;
     this.play(this.left, [{ t: 0.35, p: [-0.02, -0.1, -0.74], r: [0.2, -0.1, 0.6], c: -0.3 }, { ...REST_L }], 0.32);
@@ -761,6 +776,15 @@ export class Hands {
       const j = this.charging * this.charging * 0.012;
       this.right.pos.x += rand(-j, j);
       this.right.pos.y += rand(-j, j);
+    }
+
+    // 잡은 적이 버둥대면 왼손이 이리저리 끌려다닌다
+    if (this.struggle > 0 && simDt > 0) {
+      const k = this.struggle * this.struggle;
+      this.left.jigVel.x += rand(-1, 1) * k * 1.6;
+      this.left.jigVel.y += rand(-1, 1) * k * 1.6;
+      this.left.jigVel.z += rand(-0.6, 0.6) * k;
+      if (Math.random() < simDt * 8) this.left.kick(new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-0.5, 0.5)).multiplyScalar(k * 2.5));
     }
 
     this.right.update(simDt);

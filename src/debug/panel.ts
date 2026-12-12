@@ -83,6 +83,9 @@ export function createPanel(stats: Stats, onReset: () => void) {
   dm.add(d, 'ragdollSpeed', 0.5, 10, 0.1);
   dm.add(d, 'ragdollTime', 0.5, 6, 0.1);
   dm.add(d, 'maxRagdolls', 1, 12, 1);
+  dm.add(d, 'grabHoldFresh', 0.2, 5, 0.1);
+  dm.add(d, 'grabHoldDazed', 0.5, 10, 0.1);
+  dm.add(d, 'grabHitExtend', 0, 2, 0.05);
 
   const co = gui.addFolder('collide');
   const c = tuning.collide;

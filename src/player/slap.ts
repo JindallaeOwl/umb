@@ -65,6 +65,9 @@ export class SlapSystem {
     this.sinceSwing += dt;
 
     if (this.held && this.held.state !== 'grabbed') this.held = null;
+    // 버둥대던 적이 결국 빠져나간다 (차지 싸대기가 날아가는 중이면 그게 먼저)
+    if (this.held && this.held.escapeReady && !this.pending) this.escape();
+    this.d.hands.struggle = this.held?.struggle ?? 0;
 
     // 왼손
     if (input.consumePressed('grab') && !this.held) this.tryGrab();
@@ -206,7 +209,7 @@ export class SlapSystem {
       this.d.hands.grab();
       this.d.sfx.grab();
     } else {
-      // 성한 적은 뿌리친다
+      // 방금 빠져나간 적은 잠깐 다시 잡히지 않는다
       this.d.hands.shrugged();
       dm.react(0.08, _fwd.clone().negate());
       this.d.sfx.grab();
@@ -224,6 +227,16 @@ export class SlapSystem {
     const center = collar.clone();
     center.y = Math.max(collar.y - 0.65 * dm.k, 0.95 * dm.k);
     dm.hold(center, p.yaw);
+  }
+
+  private escape() {
+    const dm = this.held!;
+    if (this.charging) this.cancelCharge();
+    this.held = null;
+    dm.breakFree(this.d.player.flatForward(new THREE.Vector3()));
+    this.d.hands.escaped();
+    this.d.sfx.grab();
+    this.d.cam.addTrauma(0.2);
   }
 
   private throwHeld() {
@@ -319,7 +332,10 @@ export class SlapSystem {
     this.d.impact.hit({ strength, point: head, dir: swingDir.clone().multiplyScalar(0.6).addScaledVector(_fwd, 0.4).normalize(), kind: 'slap', gore: true });
     this.d.onHit(strength);
 
-    if (!launch) return; // 1단은 계속 잡고 있다
+    if (!launch) {
+      dm.heldHit(); // 1단은 계속 잡고 있다. 맞을수록 덜 버둥대고 오래 잡혀 있다
+      return;
+    }
 
     const dir = _fwd.clone();
     dir.y = Math.max(dir.y, -0.05) + s.launchLift;

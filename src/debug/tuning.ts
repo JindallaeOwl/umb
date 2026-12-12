@@ -52,6 +52,9 @@ export const tuning = {
     ragdollTime: 2.2,
     recoverTime: 0.45,
     maxRagdolls: 6,
+    grabHoldFresh: 1.3, // 멀쩡한 적을 잡았을 때 빠져나가기까지 (초)
+    grabHoldDazed: 4, // 얼얼한 적을 잡았을 때
+    grabHitExtend: 0.35, // 잡은 채로 때릴 때마다 늘어나는 시간
   },
   collide: {
     breakSpeed: 4,
