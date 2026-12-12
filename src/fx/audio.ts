@@ -286,8 +286,11 @@ export class Sfx {
     if (!ctx) return;
     const t = ctx.currentTime;
     const out = this.spot(p);
-    if (this.sample('crash', 0.6 + s * 0.5, 1.05 - s * 0.15, { dest: out })) {
-      if (s > 0.5) this.sample('crash', 0.35, 0.8, { at: t + 0.04, dest: out }); // 세면 한 겹 더
+    if (this.sample('crash', 0.7 + s * 0.4, 1.08 - s * 0.2, { dest: out })) {
+      // 세게 칠수록 층이 쌓인다: 나무 '빡' → + 쪼개지는 두 번째 겹 → + 묵직한 '쿵'과 방 울림
+      this.thump(ctx, t, 190 - s * 60, 55, 0.25 + s * 0.35, 0.06 + s * 0.1, out); // 나무 몸통이 울리는 짧은 저음
+      if (s > 0.45) this.sample('crash', 0.3 + s * 0.3, 0.85, { at: t + 0.035, dest: out });
+      if (s > 0.7) this.sample('punch', (s - 0.7) * 1.6, 0.8, { reverb: s * 0.25, dest: out });
       return;
     }
     const count = 4 + Math.floor(s * 4);

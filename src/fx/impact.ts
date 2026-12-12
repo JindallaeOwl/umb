@@ -18,6 +18,7 @@ export interface ImpactInfo {
   mouth?: THREE.Vector3; // 침·이빨이 튀어나오는 자리(없으면 point)
   dust?: boolean; // 몸을 맞았을 때: 옷에서 먼지가 퍽
   quick?: boolean; // 그냥 싸대기(멱살 잡고 차지한 게 아님): 히트스톱 없이 경쾌하게
+  mute?: boolean; // 연출만 하고 소리는 내지 않는다(사물을 칠 때: 따귀 소리 대신 부서지는 소리만)
 }
 
 // 타격 세기 값 하나를 받아 연출 전부를 순서대로 실행한다.
@@ -73,6 +74,7 @@ export class Impact {
     if (fx.particles) this.spawnParticles(info, s);
 
     // 10. 사운드
+    if (info.mute) return;
     if (kind === 'slap') this.sfx.slap(s, point);
     else if (kind === 'wall' || kind === 'floor') this.sfx.thud(s, point);
     else if (kind === 'chain') {

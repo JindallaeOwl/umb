@@ -85,6 +85,7 @@
 - **사물 잡기·부수기** (`slap.ts`의 `findProp`·`positionProp`·`throwProp`·`smashProp`, `props.ts`)
   - 상자·의자도 좌클릭으로 잡는다(허수아비가 없을 때). 떼면 던지고, 날아가다 부딪히면 부서지며 허수아비를 맞히면 날려 보냄(`game.ts`의 `onThrownPropHit`)
   - 잡지 않고 그냥 싸대기를 쳐도 부서진다(사용자 지시). 잡은 채 차지해서 쳐도 부서짐
+  - 사물을 칠 때는 따귀 소리를 내지 않는다(사용자: "찰진 소리가 나서 어색"). 연출용 slap 타격은 `mute`, 소리는 `crash`만: 세기 따라 나무 '빡' → 두 번째 겹 → '쿵'
   - 부서진 사물은 `collide.propRespawn`(6초) 뒤 제자리에 뿅 하고 다시 나타남. 자리에 누가 있으면 비킬 때까지 기다림
 - **잡은 것이 벽을 뚫지 않게** (`slap.ts`의 `clampToWalls`·`pushOutOfWalls`)
   - 플레이어 위치에서 손 앞 자리까지 조금씩 옮기며 벽에 겹친 만큼 수평으로 밀어내고, 그만큼 플레이어도 뒤로 민다(`player.pushBack`)

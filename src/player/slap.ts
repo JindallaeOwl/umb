@@ -201,7 +201,7 @@ export class SlapSystem {
       const imp = _fwd.clone().addScaledVector(swingDir, 0.6).normalize();
       const at = prop.center(new THREE.Vector3());
       prop.shatter(imp.clone().multiplyScalar(9));
-      this.d.impact.hit({ strength: 0.3, point: at, dir: imp, kind: 'slap', quick: true });
+      this.d.impact.hit({ strength: 0.3, point: at, dir: imp, kind: 'slap', quick: true, mute: true });
       this.d.impact.hit({ strength: 0.3, point: at, dir: imp, kind: 'break', quick: true });
       this.d.onHit(0.25);
     }
@@ -357,7 +357,7 @@ export class SlapSystem {
     const at = pr.center(new THREE.Vector3());
     pr.shatter(_fwd.clone().addScaledVector(swingDir, 0.5).normalize().multiplyScalar(lerp(6, 26, strength)));
     // 날리지 않는 1단은 히트스톱 없이
-    this.d.impact.hit({ strength, point: at, dir, kind: 'slap', quick: !launch });
+    this.d.impact.hit({ strength, point: at, dir, kind: 'slap', quick: !launch, mute: true });
     this.d.impact.hit({ strength, point: at, dir, kind: 'break', quick: !launch });
     this.d.onHit(strength);
     this.d.hands.letGo();
