@@ -1,17 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { RingPool, rand } from '../core/pool';
+import { rand } from '../core/pool';
 import { outlineGeo, toonInstanced, toonVertexMat } from '../render/toon';
-
-function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D, s: number) => void) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d')!;
-  draw(g, size);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
 
 // ── 벽꿍 자국: 입체로 파인 자국 ─────────────────────────
 // 가운데 어둡게 파인 바닥 + 둘레에 바깥으로 들려 튀어나온 깨진 돌 조각 링 + 안쪽에 꽂힌 파편.
@@ -143,20 +133,6 @@ function dentGeometry() {
   }))!;
 }
 
-const splatTex = canvasTexture(128, (g, s) => {
-  g.fillStyle = '#c4232b';
-  g.translate(s / 2, s / 2);
-  g.beginPath();
-  g.arc(0, 0, 26, 0, Math.PI * 2);
-  g.fill();
-  for (let i = 0; i < 7; i++) {
-    const a = rand(0, Math.PI * 2);
-    const d = rand(24, 46);
-    g.beginPath();
-    g.arc(Math.cos(a) * d, Math.sin(a) * d, rand(5, 11), 0, Math.PI * 2);
-    g.fill();
-  }
-});
 
 // 좁은 면(기둥)이나 튀어나온 띠·받침 너머로 자국이 허공에 삐져나가지 않게,
 // 자국마다 맞은 면의 범위(월드 좌표 상자)를 넘겨 그 밖의 픽셀은 버린다
@@ -237,7 +213,6 @@ interface Dent {
 }
 
 export class Decals {
-  private splats: RingPool<THREE.Mesh>;
   private dents: Dent[] = [];
   private nextDent = 0;
   private dentMeshes: THREE.InstancedMesh[] = [];
@@ -251,16 +226,6 @@ export class Decals {
   private zero = new THREE.Matrix4().makeScale(0, 0, 0);
 
   constructor(scene: THREE.Scene) {
-    const splatMat = new THREE.MeshBasicMaterial({ map: splatTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
-    const plane = new THREE.PlaneGeometry(1, 1);
-    const make = (mat: THREE.Material) => () => {
-      const m = new THREE.Mesh(plane, mat);
-      m.visible = false;
-      m.renderOrder = 1;
-      scene.add(m);
-      return m;
-    };
-    this.splats = new RingPool(48, make(splatMat));
 
     // 자국: 모양 변형 4가지 × 인스턴스 (금도 같은 모양에 들어 있다)
     const per = DENT_MAX / DENT_VARIANTS;
@@ -358,16 +323,7 @@ export class Decals {
     }
   }
 
-  splat(point: THREE.Vector3, size: number) {
-    const m = this.splats.take();
-    m.position.set(point.x, 0.006 + Math.random() * 0.002, point.z);
-    m.rotation.set(-Math.PI / 2, 0, rand(0, Math.PI * 2));
-    m.scale.setScalar(size);
-    m.visible = true;
-  }
-
   clear() {
     for (const d of this.dents) if (d.alive) this.kill(d);
-    this.splats.forEach((m) => (m.visible = false));
   }
 }

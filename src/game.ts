@@ -14,6 +14,7 @@ import { Hands } from './player/hands';
 import { SlapSystem } from './player/slap';
 import { CameraFX } from './fx/shake';
 import { Particles } from './fx/particles';
+import { BloodSplats } from './fx/bloodSplats';
 import { SmokeFx } from './fx/smokefx';
 import { Decals } from './fx/decals';
 import { Sfx } from './fx/audio';
@@ -43,6 +44,7 @@ export class Game {
   private cam = new CameraFX();
   private particles!: Particles;
   private smokeFx!: SmokeFx;
+  private blood!: BloodSplats;
   private decals!: Decals;
   private sfx = new Sfx();
   private impact!: Impact;
@@ -81,8 +83,10 @@ export class Game {
     this.player = new Player(this.phys);
     this.hands = new Hands(this.gfx.handScene);
     this.decals = new Decals(scene);
-    this.particles = new Particles(scene, (p) => {
-      if (tuning.fx.decals && Math.random() < 0.5) this.decals.splat(p, 0.12 + Math.random() * 0.18);
+    this.blood = new BloodSplats(scene);
+    // 핏방울이 바닥에 떨어지면 하나하나 자국으로 퍼진다(큰 방울일수록 크게)
+    this.particles = new Particles(scene, (p, v, size) => {
+      if (tuning.fx.decals) this.blood.splat(p, (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3), v);
     });
     this.smokeFx = new SmokeFx(this.particles, this.loop);
     this.smokeFx.onPunch = (p) => this.sfx.airPop(p);
@@ -179,6 +183,7 @@ export class Game {
     this.particles.clear();
     this.smokeFx.clear();
     this.decals.clear();
+    this.blood.clear();
   }
 
   // ── 고정 스텝 ───────────────────────────────
@@ -424,6 +429,7 @@ export class Game {
     this.props.render(f.alpha, f.simDt);
     this.walls.render(f.alpha, f.simDt);
     this.smokeFx.update(f.simDt);
+    this.blood.update(f.simDt);
     this.particles.update(f.simDt);
 
     // 조준점이 맞힐 때 톡 튄다

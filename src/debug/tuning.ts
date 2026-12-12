@@ -171,6 +171,13 @@ export const tuning = {
     reaction: true,
     particles: true,
     decals: true,
+    bloodAmount: 1, // 피 방울 양 배율
+    bloodFrom: 0.5, // 이 세기부터 한 대로도 피가 난다(그냥 싸대기는 0.22)
+    bloodBruise: 0.8, // 같은 자리 멍 누적이 이만큼 넘으면 피가 나기 시작(그냥 싸대기 4대쯤)
+    bloodBruiseFull: 2, // 이만큼 쌓이면 피가 가장 많이
+    bloodSize: 1, // 바닥 핏자국 크기 배율
+    bloodGrow: 0.22, // 핏자국이 퍼지는 시간(초)
+    bloodRim: 0.03, // 핏자국 진한 테두리 굵기 (0이면 테두리 없음)
     speedLines: true,
     sound: true,
     volume: 0.8,

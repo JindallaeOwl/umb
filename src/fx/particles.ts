@@ -159,7 +159,7 @@ class Group {
   constructor(
     scene: THREE.Scene,
     readonly def: KindDef,
-    private onLand?: (p: THREE.Vector3) => void,
+    private onLand?: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void,
   ) {
     const n = def.max;
     const mat = def.smoke ? smokeMaterial(def.color) : def.drop ? dropMat(def.color, def.drop.emissive) : toonMat(def.color);
@@ -328,7 +328,8 @@ class Group {
       if (this.pos[k + 1] < floor && this.vel[k + 1] < 0) {
         if (d.bounce < 0) {
           this.p.set(this.pos[k], 0, this.pos[k + 2]);
-          this.onLand?.(this.p);
+          this.dv.set(this.vel[k], this.vel[k + 1], this.vel[k + 2]);
+          this.onLand?.(this.p, this.dv, this.size[i]);
           this.life[i] = 0;
           this.m.makeScale(0, 0, 0);
           this.mesh.setMatrixAt(i, this.m);
@@ -456,7 +457,7 @@ export class Particles {
   private v = new THREE.Vector3();
   private trailOpts: SpawnOpts = { pop: 0.12, drag: 5, low: true };
 
-  constructor(scene: THREE.Scene, onBloodLand: (p: THREE.Vector3) => void) {
+  constructor(scene: THREE.Scene, onBloodLand: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void) {
     this.groups = {
       tooth: new Group(scene, DEFS.tooth),
       spit: new Group(scene, DEFS.spit),

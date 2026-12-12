@@ -24,6 +24,13 @@ export function createPanel(stats: Stats, onReset: () => void) {
   const fx = gui.addFolder('fx');
   const f = tuning.fx;
   fx.add(f, 'hitstop');
+  fx.add(f, 'bloodAmount', 0, 3, 0.05);
+  fx.add(f, 'bloodFrom', 0, 1, 0.01);
+  fx.add(f, 'bloodBruise', 0, 2.5, 0.05);
+  fx.add(f, 'bloodBruiseFull', 0.1, 2.5, 0.05);
+  fx.add(f, 'bloodSize', 0.3, 3, 0.05);
+  fx.add(f, 'bloodGrow', 0.03, 0.6, 0.01);
+  fx.add(f, 'bloodRim', 0, 0.1, 0.005);
   fx.add(f, 'quickHitstop');
   fx.add(f, 'chargeHitstopMul', 0.5, 3, 0.05);
   fx.add(f, 'hitstopMin', 0, 0.1, 0.005);

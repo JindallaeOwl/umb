@@ -173,7 +173,8 @@ export class BodyMarks {
   }
 
   // c·n·t 는 스킨 전 좌표. t는 n에 수직이어야 한다
-  add(c: THREE.Vector3, n: THREE.Vector3, t: THREE.Vector3, size: number, mirror: number, strength: number) {
+  /** 자국을 찍고, 그 자리에 쌓인 멍 누적량을 돌려준다(피가 날지 정할 때 쓴다) */
+  add(c: THREE.Vector3, n: THREE.Vector3, t: THREE.Vector3, size: number, mirror: number, strength: number): number {
     const M = tuning.marks;
     // 가까운 자리를 또 맞으면 그 자리를 덮어쓰며 멍을 키운다
     let slot: Slot | null = null;
@@ -205,6 +206,7 @@ export class BodyMarks {
     slot.hand = 0;
     slot.bruise = Math.min(M.bruiseMax, slot.bruise + strength * M.bruisePerHit);
     slot.bruiseAge = 0;
+    return slot.bruise;
   }
 
   update(dt: number) {

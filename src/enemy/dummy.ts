@@ -525,7 +525,7 @@ export class Dummy {
   }
 
   // 맞은 자리에 손자국(세면 멍). mirror: 1 = 손바닥, -1 = 손등. side: 손이 지나가는 쪽(손가락 기울기)
-  mark(hit: BodyHit, strength: number, mirror: number, side: number) {
+  mark(hit: BodyHit, strength: number, mirror: number, side: number): number {
     const M = tuning.marks;
     const n = hit.normal;
     const t = hit.up.clone().addScaledVector(n, -hit.up.dot(n));
@@ -536,7 +536,7 @@ export class Dummy {
     for (let i = 0; i < 4 && Math.abs(roll - this.lastRoll) < 0.45; i++) roll = side * 0.35 + rand(-M.roll, M.roll);
     this.lastRoll = roll;
     t.applyAxisAngle(n, roll);
-    this.marks.add(hit.bind, n, t, (M.size + strength * M.sizeStrength) * this.k * rand(0.92, 1.08), mirror, strength);
+    return this.marks.add(hit.bind, n, t, (M.size + strength * M.sizeStrength) * this.k * rand(0.92, 1.08), mirror, strength);
   }
 
   // 입 위치(침·이빨이 여기서 튄다)

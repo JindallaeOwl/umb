@@ -15,6 +15,7 @@ export interface ImpactInfo {
   dir: THREE.Vector3; // 타격 방향
   kind: ImpactKind;
   gore?: boolean; // 얼굴을 맞았을 때만 이빨·침·피
+  bruise?: number; // 맞은 자리에 쌓인 멍(같은 곳을 여러 번 맞으면 피가 난다)
   mouth?: THREE.Vector3; // 침·이빨이 튀어나오는 자리(없으면 point)
   dust?: boolean; // 몸을 맞았을 때: 옷에서 먼지가 퍽
   quick?: boolean; // 그냥 싸대기(멱살 잡고 차지한 게 아님): 히트스톱 없이 경쾌하게
@@ -93,7 +94,18 @@ export class Impact {
       // 침: 굵은 방울 몇 개 + 잔 방울 여럿이 한 줄기로 뿜어져 나간다
       p.burst('spit', m, dir, 2 + Math.floor(s * 4), [3, 5 + s * 5], 0.22, [0.45, 0.8], [1.1, 1.7]);
       p.burst('spit', m, dir, 4 + Math.floor(s * 12), [2.5, 7 + s * 6], 0.38, [0.35, 0.7], [0.45, 0.9]);
-      if (s > 0.3) p.burst('blood', m, dir, Math.floor(s * 10), [2, 5 + s * 3], 0.4, [0.5, 1.0], [0.6, 1.3]);
+      // 피: 잔 방울 여럿 + 세게 맞으면 굵은 방울 몇 개(바닥에 크게 퍼진다)
+      // 그냥 싸대기 한 대로는 안 난다: 세게 맞았거나, 같은 자리를 여러 번 맞아 멍이 쌓였을 때만
+      const F = tuning.fx;
+      const bleed = Math.max(
+        THREE.MathUtils.clamp((s - F.bloodFrom) / Math.max(0.01, 1 - F.bloodFrom), 0, 1),
+        THREE.MathUtils.clamp(((info.bruise ?? 0) - F.bloodBruise) / Math.max(0.01, F.bloodBruiseFull - F.bloodBruise), 0, 1),
+      );
+      if (bleed > 0) {
+        const B = F.bloodAmount;
+        p.burst('blood', m, dir, Math.round((2 + bleed * 14) * B), [2, 5 + s * 4], 0.45, [0.5, 1.0], [0.6, 1.3]);
+        if (bleed > 0.35) p.burst('blood', m, dir, Math.round((1 + bleed * 3) * B), [1.5, 3.5 + s * 2], 0.5, [0.6, 1.1], [1.6, 2.4]);
+      }
     }
     if (info.dust) p.burst('smoke', point, dir.clone().negate().lerp(this.up, 0.3).normalize(), 2 + Math.floor(s * 4), [0.8, 2.5], 0.7, [0.3, 0.5], [0.25, 0.45]);
     if (kind === 'slap' && s > 0.5) p.burst('star', point, this.up, 4 + Math.floor(s * 6), [2, 5], 1, [0.3, 0.5], [1, 1.6]);
