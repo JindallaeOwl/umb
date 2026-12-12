@@ -41,11 +41,18 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   }
 
   if (uLines > 0.0) {
+    // 선마다 안쪽 끝은 바늘처럼 뾰족하고 바깥으로 갈수록 굵어지는 쐐기
     float a = atan(d.y, d.x);
-    float seg = floor((a + 3.14159265) / 6.2831853 * 110.0);
+    float u = (a + 3.14159265) / 6.2831853 * 110.0;
+    float seg = floor(u);
     float r = hash1(seg + uLineSeed);
     float inner = 0.3 + r * 0.3;
-    float m = step(0.5, r) * smoothstep(inner, inner + 0.15, dist);
+    float center = 0.5 + (hash1(seg + uLineSeed + 7.0) - 0.5) * 0.4;
+    float maxHalf = 0.22 + 0.2 * hash1(seg + uLineSeed + 13.0);
+    float half_ = maxHalf * clamp((dist - inner) / 0.45, 0.0, 1.0);
+    float off = abs(fract(u) - center);
+    float aa = min(fwidth(u), 0.2); // 각도가 한 바퀴 도는 경계(왼쪽 수평선)에서 값이 튀지 않게
+    float m = step(0.5, r) * (1.0 - smoothstep(half_ - aa, half_ + aa, off)) * step(inner, dist);
     c = mix(c, vec3(1.0, 0.98, 0.92), m * uLines);
   }
 
