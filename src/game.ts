@@ -11,6 +11,7 @@ import { Field } from './world/field';
 import { Dummy, DUMMY_TYPES } from './enemy/dummy';
 import { Player } from './player/controller';
 import { Hands } from './player/hands';
+import { JuiceCan } from './player/juice';
 import { SlapSystem } from './player/slap';
 import { CameraFX } from './fx/shake';
 import { Particles } from './fx/particles';
@@ -42,6 +43,7 @@ export class Game {
   private hands!: Hands;
   private slap!: SlapSystem;
   private superPunch!: SuperPunch;
+  private juice!: JuiceCan;
   private dummies: Dummy[] = [];
   private props!: Props;
   private walls!: Walls;
@@ -184,17 +186,28 @@ export class Game {
       },
       superReady: () => this.superPunch.charged,
       // 조준점 쪽으로: 화면 가운데 시선이 먼 곳(120m)에 닿는 자리를 향해 인형 자리에서 날린다
+      busy: () => this.juice.busy,
       onSuper: (dm, p, dir) => {
         const aim = this.gfx.camera.position.clone().addScaledVector(dir, 120);
         this.superPunch.strike(dm, p, aim.sub(dm.center).normalize());
       },
     });
 
+    this.juice = new JuiceCan({
+      input: this.input,
+      hands: this.hands,
+      sfx: this.sfx,
+      cam: this.cam,
+      player: this.player,
+      canStart: () => !this.superPunch.charged && this.slap.idle,
+      onDrunk: () => this.superPunch.drink(),
+    });
+
     const panel = createPanel(this.stats, () => this.reset(), () => this.superPunch.drink());
     this.input.onLock.push(() => this.sfx.resume());
     this.input.onKey.push((code) => {
       if (code === 'Backquote') panel.toggle();
-      if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(캔 아이템 전 임시)
+      if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(테스트용: 캔 없이 바로)
     });
 
     this.gfx.renderer.info.autoReset = false;
@@ -206,6 +219,7 @@ export class Game {
 
   private reset() {
     this.slap.reset();
+    this.juice.reset();
     this.player.reset();
     this.props.reset();
     this.walls.reset();
@@ -223,6 +237,7 @@ export class Game {
     if (this.input.consumePressed('reset')) this.reset();
 
     this.player.fixedUpdate(dt, this.input);
+    this.juice.fixedUpdate(dt); // 캔을 든 동안엔 클릭을 캔이 먼저 가져간다
     this.slap.fixedUpdate(dt, this.now);
     for (const d of this.dummies) d.preStep();
 
@@ -465,6 +480,7 @@ export class Game {
       this.lastFov = fov;
     }
 
+    this.juice.update(f.simDt);
     this.hands.update(
       f.simDt,
       f.realDt,

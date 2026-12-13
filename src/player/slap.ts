@@ -41,6 +41,7 @@ export interface SlapDeps {
   onHit: (strength: number) => void;
   superReady: () => boolean; // 쥬스 버프가 걸려 있나
   onSuper: (dm: Dummy, point: THREE.Vector3, dir: THREE.Vector3) => void; // 필살 한 방(연출·날리기는 저쪽에서)
+  busy: () => boolean; // 쥬스 캔을 든 동안: 싸대기·잡기 안 됨
 }
 
 // 오른손 싸대기 / 왼손 잡기 / 차지 싸대기 상태 관리
@@ -68,10 +69,24 @@ export class SlapSystem {
     return this.charging;
   }
 
+  // 아무것도 안 하는 중(쥬스 캔을 꺼낼 수 있다)
+  get idle() {
+    return !this.held && !this.heldProp && !this.charging && !this.pending && this.swingT < 0;
+  }
+
   fixedUpdate(dt: number, now: number) {
     const { input } = this.d;
     const s = tuning.slap;
     this.sinceSwing += dt;
+    // 쥬스 캔을 든 동안: 클릭은 캔이 가져가고, 남은 건 버린다
+    if (this.d.busy()) {
+      input.consumePressed('slap');
+      input.consumePressed('grab');
+      input.consumeReleased('slap');
+      input.consumeReleased('grab');
+      this.d.player.speedScale = 1;
+      return;
+    }
 
     if (this.held && !this.held.isHeld) this.held = null;
     // 들고 있던 사물이 (날아온 허수아비에 맞는 등으로) 부서지면 손에서 놓는다

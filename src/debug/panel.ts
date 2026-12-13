@@ -222,6 +222,14 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   const su = gui.addFolder('super (필살)');
   su.add({ drink: onJuice }, 'drink').name('쥬스 마시기 (J)');
   const SU = tuning.super;
+  su.add(tuning.juice, 'drinkTime', 0.2, 3, 0.05).name('juice drinkTime');
+  su.add(tuning.juice, 'gulps', 1, 8, 1).name('juice gulps');
+  su.add(tuning.juice, 'tilt', 0, 1.2, 0.05).name('juice tilt');
+  su.add(tuning.juice, 'tiltStart', 0.5, 2.8, 0.05).name('juice tiltStart');
+  su.add(tuning.juice, 'yaw', -1.5, 1.5, 0.05).name('juice yaw');
+  su.add(tuning.juice, 'mouthX', -0.3, 0.3, 0.01).name('juice mouthX');
+  su.add(tuning.juice, 'mouthY', -0.4, 0.1, 0.01).name('juice mouthY');
+  su.add(tuning.juice, 'mouthZ', -0.6, -0.05, 0.01).name('juice mouthZ');
   su.add(SU, 'freeze', 0.05, 0.8, 0.01);
   su.add(SU, 'speed', 30, 150, 1);
   su.add(SU, 'fovMul', 0, 4, 0.1);

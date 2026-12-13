@@ -12,7 +12,7 @@ const HOSE = 0x24252d;
 const OUTLINE = 0.0055;
 const S = 1.35; // 장갑 크기
 
-interface Key {
+export interface Key {
   t: number;
   p: [number, number, number];
   r: [number, number, number]; // x, y, z 회전
@@ -569,6 +569,8 @@ function sample(keys: Key[], t: number, out: Key) {
 
 const tmp: Key = { t: 0, p: [0, 0, 0], r: [0, 0, 0], c: 0, w: 0 };
 
+export { REST_L, REST_R };
+
 export class Hands {
   readonly rig = new THREE.Object3D();
   readonly right: Hand;
@@ -608,6 +610,18 @@ export class Hands {
       h.elbow.lerpVectors(h.shoulder, h.pos, 0.5);
       h.compose();
     }
+  }
+
+  // 왼손이 쉴 때 돌아갈 자세를 바꾼다(쥬스 캔을 든 자세 등). null이면 원래대로
+  leftPose: Key | null = null;
+
+  // 바깥(쥬스 캔 등)에서 손 동작을 튼다
+  pose(side: 'left' | 'right', keys: Key[], dur: number) {
+    this.play(side === 'left' ? this.left : this.right, keys, dur);
+  }
+
+  get busyRight() {
+    return !!this.right.anim;
   }
 
   private play(h: Hand, keys: Key[], dur: number, hitKeys?: Key[]) {
@@ -813,7 +827,7 @@ export class Hands {
     );
 
     this.animate(this.right, simDt, this.isCharging ? CHARGE_R : REST_R);
-    this.animate(this.left, simDt, this.holding ? HOLD_L : REST_L);
+    this.animate(this.left, simDt, this.leftPose ?? (this.holding ? HOLD_L : REST_L));
 
     // 차지 중 손 떨림
     if (this.isCharging && !this.right.anim) {

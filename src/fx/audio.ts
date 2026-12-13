@@ -477,6 +477,93 @@ export class Sfx {
     this.thump(ctx, t + 0.17, 68, 38, 0.22, 0.14);
   }
 
+  // ── 쥬스 캔 ── 내 손에서 나는 소리라 위치 없이(땡그랑만 등 뒤에서)
+  // 뚜껑 따는 '딱' + 탄산 '치이익'
+  canOpen() {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    // 딱: 금속 판이 꺾이는 짧고 단단한 소리
+    this.chain(this.noiseSrc(ctx, t, 0.05), this.filter(ctx, 'bandpass', 3200, 2.2), this.env(ctx, 0.75, 0.001, 0.025, t), this.master);
+    this.chain(this.noiseSrc(ctx, t, 0.06), this.filter(ctx, 'bandpass', 1300, 3), this.env(ctx, 0.4, 0.001, 0.04, t), this.master);
+    // 치이익: 높은 잡음이 확 터졌다가 잦아든다. 대역이 살짝 내려가며
+    const f = this.filter(ctx, 'bandpass', 7000, 0.9);
+    f.frequency.setValueAtTime(7500, t + 0.02);
+    f.frequency.exponentialRampToValueAtTime(4200, t + 0.6);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.32, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.09, t + 0.25);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    this.chain(this.noiseSrc(ctx, t + 0.015, 0.75), f, g, this.master);
+    // 거품 톡톡
+    for (let i = 0; i < 7; i++) {
+      const at = t + 0.06 + Math.random() * 0.45;
+      this.chain(this.noiseSrc(ctx, at, 0.02), this.filter(ctx, 'bandpass', rand(3500, 6500), 6), this.env(ctx, rand(0.05, 0.12), 0.001, 0.01, at), this.master);
+    }
+  }
+
+  // 꿀꺽: 목으로 넘어가는 낮은 '꿀' + 짧게 올라가는 '꺽'
+  gulp() {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const p = rand(0.92, 1.08);
+    this.thump(ctx, t, 210 * p, 95 * p, 0.38, 0.09);
+    this.chain(this.noiseSrc(ctx, t, 0.12), this.filter(ctx, 'lowpass', 520), this.env(ctx, 0.22, 0.004, 0.07, t), this.master);
+    this.thump(ctx, t + 0.075, 120 * p, 230 * p, 0.2, 0.05);
+  }
+
+  // 빈 캔을 찌그러뜨리는 '빠직': 금속이 구겨지는 짧은 바스락 여러 겹 + 낮은 '꽉'
+  canCrush() {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (let i = 0; i < 6; i++) {
+      const at = t + i * 0.018 + Math.random() * 0.01;
+      this.chain(this.noiseSrc(ctx, at, 0.05), this.filter(ctx, 'bandpass', rand(1800, 4200), 2.5), this.env(ctx, rand(0.35, 0.6), 0.001, rand(0.02, 0.04), at), this.master);
+    }
+    this.chain(this.noiseSrc(ctx, t, 0.15), this.filter(ctx, 'lowpass', 900), this.env(ctx, 0.45, 0.003, 0.08, t), this.master);
+  }
+
+  // 땡그랑: 빈 캔이 등 뒤 바닥에 떨어져 두어 번 튄다. 서로 안 맞는 높은 배음 몇 개
+  canClang(p?: THREE.Vector3) {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.spot(p);
+    for (const [d, g] of [
+      [0, 0.22],
+      [0.2, 0.13],
+      [0.33, 0.07],
+    ] as const) {
+      const at = t + d;
+      const base = rand(0.95, 1.05);
+      for (const [f, k] of [
+        [1180, 1],
+        [1870, 0.7],
+        [2960, 0.45],
+        [4130, 0.3],
+      ] as const) {
+        const osc = ctx.createOscillator();
+        osc.frequency.value = f * base;
+        this.chain(osc, this.env(ctx, g * k, 0.001, 0.18 + k * 0.15, at), out);
+        osc.start(at);
+        osc.stop(at + 0.5);
+      }
+      this.chain(this.noiseSrc(ctx, at, 0.04), this.filter(ctx, 'highpass', 2500), this.env(ctx, g * 1.2, 0.001, 0.02, at), out);
+    }
+  }
+
+  // 다 마시고 기운이 돈다 '쿵'
+  powerUp() {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.thump(ctx, t, 110, 38, 0.75, 0.35);
+    this.sample('punch', 0.45, 0.6);
+  }
+
   // 하늘 멀리 반짝 별 '반짝'
   twinkle() {
     const ctx = this.ready();

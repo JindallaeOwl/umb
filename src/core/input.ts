@@ -1,7 +1,7 @@
 // 입력. 버튼 배치는 여기서만 바꾼다.
 // 눌림/뗌은 게임 스텝이 소비할 때까지 남겨 둔다(히트스톱 중 입력도 버퍼에 남는다).
 
-export type Action = 'slap' | 'grab' | 'jump' | 'dash' | 'reset';
+export type Action = 'slap' | 'grab' | 'jump' | 'dash' | 'reset' | 'item';
 
 const MOUSE_MAP: Record<number, Action> = {
   2: 'slap', // 우클릭
@@ -13,6 +13,7 @@ const KEY_MAP: Record<string, Action> = {
   ShiftLeft: 'dash',
   ShiftRight: 'dash',
   KeyR: 'reset',
+  Digit1: 'item', // 쥬스 캔 꺼내기·집어넣기
 };
 
 export class Input {
