@@ -197,6 +197,7 @@ export const tuning = {
     speedLines: true,
     sound: true,
     volume: 0.8,
+    dashVolume: 1, // 대시 '휙' 크기
     room: 0.22, // 방 울림 섞는 양
     chargeAir: 0.35, // 차지 '쉬이익' 바람 소리 크기
     chargeClick: 0.35, // 차지 '끼릭끼릭' 태엽 소리 크기

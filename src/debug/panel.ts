@@ -68,6 +68,7 @@ export function createPanel(stats: Stats, onReset: () => void) {
   fx.add(f, 'decals');
   fx.add(f, 'sound');
   fx.add(f, 'volume', 0, 1, 0.05);
+  fx.add(f, 'dashVolume', 0, 2, 0.05);
   fx.add(f, 'room', 0, 1, 0.05);
   fx.add(f, 'chargeAir', 0, 1, 0.05);
   fx.add(f, 'chargeClick', 0, 1, 0.05);

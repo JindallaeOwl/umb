@@ -20,6 +20,8 @@ export class Player {
   speedScale = 1;
   /** 잡은 것이 벽에 막혔을 때 다음 스텝에 몸을 뒤로 미는 양(m). 들고 벽으로 걸어가면 든 것이 먼저 닿아 더 못 간다 */
   readonly pushBack = new THREE.Vector3();
+  /** 대시를 시작할 때 */
+  onDash?: () => void;
   private dashLeft = 0;
   private dashCd = 0;
   private dashDir = new THREE.Vector3();
@@ -86,6 +88,7 @@ export class Player {
       this.dashDir.copy(wish.lengthSq() > 0.01 ? wish : this.flatForward(new THREE.Vector3())).normalize();
       this.dashLeft = p.dashTime;
       this.dashCd = p.dashCooldown;
+      this.onDash?.();
     }
 
     if (this.dashLeft > 0) {

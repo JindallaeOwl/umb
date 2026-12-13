@@ -450,6 +450,20 @@ export class Sfx {
     send.connect(this.reverbSend);
   }
 
+  // 대시 '휙': 휘두르기 소리를 낮게 시작해 끌어올림. 내 몸이 내는 소리라 위치 없이,
+  // 압축기를 거치지 않고 바로 출력(거치면 곧이어 친 따귀 소리가 눌려 작아짐)
+  private dashOut: GainNode | null = null;
+  dash() {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (!this.dashOut) {
+      this.dashOut = ctx.createGain();
+      this.dashOut.connect(ctx.destination);
+    }
+    this.dashOut.gain.value = tuning.fx.volume * tuning.fx.dashVolume;
+    this.sample('whoosh', 0.45, 0.7, { rateTo: 1.05, dest: this.dashOut });
+  }
+
   // 카툰 '뿅' (벽 구멍이 메워질 때, 허수아비가 사라지고 다시 설 때). 파일이 없으면 짧게 올라가는 음
   pop(p?: THREE.Vector3, pitch = 1, gain = 0.7) {
     const ctx = this.ready();

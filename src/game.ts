@@ -89,6 +89,7 @@ export class Game {
       new Dummy(2, DUMMY_TYPES.goblin, this.phys, scene, new THREE.Vector3(3, 0, 0)),
     ];
     this.player = new Player(this.phys);
+    this.player.onDash = () => this.sfx.dash();
     this.hands = new Hands(this.gfx.handScene);
     this.decals = new Decals(scene);
     this.blood = new BloodSplats(scene);
