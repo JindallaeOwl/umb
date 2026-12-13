@@ -237,6 +237,10 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   su.add(SU, 'flyTime', 0.2, 2.2, 0.05);
   su.add(SU, 'cloudHole', 0.5, 10, 0.25);
   su.add(SU, 'cloudHoleTime', 0.5, 10, 0.25);
+  su.add(SU, 'sunBlast', 0.3, 3, 0.05);
+  su.add(SU, 'sunLean', 0, 3, 0.05);
+  su.add(SU, 'sunPause', 0, 1.5, 0.05);
+  su.add(SU, 'sunExplode');
   su.add(SU, 'starSize', 1, 15, 0.5);
   su.add(SU, 'respawn', 0.5, 6, 0.1);
   su.add(SU, 'aura', 0, 2, 0.05);

@@ -165,6 +165,7 @@ export class Game {
       props: this.props,
       dummies: this.dummies,
       clouds: this.clouds,
+      sun: this.sun,
     });
     this.slap = new SlapSystem({
       input: this.input,

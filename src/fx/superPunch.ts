@@ -7,7 +7,9 @@ import type { Sfx } from './audio';
 import type { Hands } from '../player/hands';
 import type { Props } from '../world/props';
 import type { Dummy } from '../enemy/dummy';
-import type { Clouds } from '../world/sun';
+import type { Clouds, Sun } from '../world/sun';
+import { SunBlast } from './sunBlast';
+import { waveMat } from './waveMat';
 import { puffyStar } from '../render/shapes';
 import { tuning } from '../debug/tuning';
 import { rand } from '../core/pool';
@@ -30,6 +32,7 @@ export interface SuperDeps {
   props: Props;
   dummies: Dummy[];
   clouds: Clouds;
+  sun: Sun;
 }
 
 const _v = new THREE.Vector3();
@@ -38,34 +41,6 @@ const _b = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _f = new THREE.Vector3();
 const _s = new THREE.Vector2();
-
-// 바람 압력 재질: 하얀 반투명, 면을 비스듬히 볼수록(가장자리) 진하게. cone이면 꼭짓점 근처·끝으로 갈수록 옅게
-function waveMat(cone = false) {
-  return new THREE.ShaderMaterial({
-    uniforms: { uOpacity: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    vertexShader: /* glsl */ `
-      varying vec3 vN; varying vec3 vV; varying vec2 vUv;
-      void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vN = normalize(normalMatrix * normal);
-        vV = normalize(-mv.xyz);
-        vUv = uv;
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: /* glsl */ `
-      uniform float uOpacity;
-      varying vec3 vN; varying vec3 vV; varying vec2 vUv;
-      void main() {
-        float f = 1.0 - abs(dot(normalize(vN), normalize(vV)));
-        float a = uOpacity * (${cone ? '0.12 + 0.88 * f * f' : '0.35 + 0.65 * f'});
-        ${cone ? 'a *= smoothstep(0.0, 0.25, 1.0 - vUv.y) * (1.0 - 0.75 * (1.0 - vUv.y)); // uv.y는 꼭짓점 1 → 끝 0' : ''}
-        gl_FragColor = vec4(1.0, 1.0, 1.0, a);
-      }`,
-  });
-}
 
 interface Ring {
   mesh: THREE.Mesh;
@@ -197,6 +172,8 @@ export class SuperPunch {
   private sparks: Spark[] = [];
   private sparkT = 0;
   private holed = new Map<Dummy, number[]>(); // 날아가며 이미 뚫은 구름
+  private sunBound = new Set<Dummy>(); // 태양으로 날아가는 중
+  private blast: SunBlast;
   private twinkles: Twinkle[] = [];
   private ribbons: Ribbon[] = [];
   private now = 0;
@@ -236,6 +213,7 @@ export class SuperPunch {
     // 하얀 리본 꼬리(외곽선 없음, 사용자 지시)
     const fillMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, depthWrite: false, fog: false });
     for (let i = 0; i < 4; i++) this.ribbons.push(new Ribbon(scene, fillMat));
+    this.blast = new SunBlast(scene);
     // 반짝 별(하늘 멀리)
     const star = puffyStar(1);
     star.center();
@@ -280,6 +258,11 @@ export class SuperPunch {
     _v.copy(dir);
     _v.y = Math.max(_v.y, 0.02);
     _v.normalize();
+    // 날아가는 직선이 태양 구에 실제로 닿을 때만 태양행(조준 보정 없음 — 겉면을 쏘면 겉면에 맞는다, 사용자 지시)
+    _a.subVectors(this.d.sun.center, target.center);
+    const along = _a.dot(_v);
+    if (along > 0 && _a.lengthSq() - along * along < this.d.sun.radius ** 2) this.sunBound.add(target);
+    else this.sunBound.delete(target);
     this.boomDir.copy(_v);
     _v.multiplyScalar(S.speed);
     this.sonicState.set(target, { n: 0, t: 0 });
@@ -374,6 +357,11 @@ export class SuperPunch {
         this.d.sfx.airPop(dm.center);
       }
     }
+    // 태양에 닿으면 쾅
+    if (this.sunBound.has(dm) && dm.center.distanceTo(this.d.sun.center) < this.d.sun.radius + 1.5) {
+      this.sunHit(dm);
+      return;
+    }
     const st = this.sonicState.get(dm);
     if (!st) return;
     st.t -= 1 / 60;
@@ -389,9 +377,42 @@ export class SuperPunch {
   // 구름 속이면 빠져나온 뒤에(별이 가려지지 않게, 1.5초까지만 미룸). 카메라 먼 평면(200m) 전에는 반드시
   done(dm: Dummy) {
     const S = tuning.super;
+    if (dm.gone) return false; // 태양에 부딪혀 이미 사라짐
+    if (this.sunBound.has(dm)) return dm.superT > 4; // 태양까지는 끝까지 간다(안전장치만)
     if (dm.center.length() > 175) return true;
     if (dm.superT < S.flyTime) return false;
     return !(dm.superT < S.flyTime + 1.5 && this.d.clouds.hitAt(dm.center) >= 0);
+  }
+
+  // 태양에 '퐁당': 물방울 리플 + 태양색 방울 왕관 + '퐁', 인형은 빠져 사라짐 → 정적 0.3초 → 핵폭발(sunBoom)
+  private sunPending = -1;
+  private sunAt = new THREE.Vector3();
+  private sunIn = new THREE.Vector3();
+  private sunHit(dm: Dummy) {
+    const sun = this.d.sun;
+    this.sunAt.subVectors(dm.center, sun.center).setLength(sun.radius).add(sun.center);
+    const v = dm.capsule.linvel();
+    this.sunIn.set(v.x, v.y, v.z).normalize(); // 날아온 방향 → 분출이 그쪽으로 기운다
+    sun.splash(this.sunAt);
+    this.blast.crown(sun.center, this.sunAt, sun.radius);
+    this.d.sfx.pop(this.sunAt, 0.55, 0.9);
+    const rib = this.ribbons.find((r) => r.owner === dm);
+    if (rib) rib.owner = null;
+    this.holed.delete(dm);
+    this.sonicState.delete(dm);
+    this.sunBound.delete(dm);
+    dm.vanish(tuning.super.respawn);
+    this.sunPending = tuning.super.sunPause;
+  }
+
+  // 정적이 끝나면: 아야 + 분출·버섯구름·충격파 고리 + 콰앙(화면 섬광은 사용자가 뺌)
+  private sunBoom() {
+    const S = tuning.super;
+    const sun = this.d.sun;
+    sun.hit();
+    this.blast.fire(sun.center, this.sunAt, sun.radius, this.sunIn, S.sunBlast, S.sunLean);
+    this.d.sfx.superBoom(this.sunAt);
+    this.d.cam.addTrauma(0.35);
   }
 
   // 반짝 별이 되어 사라짐 → respawn초 뒤 제자리에 뿅
@@ -408,6 +429,11 @@ export class SuperPunch {
     const S = tuning.super;
     this.t += realDt;
     this.now += simDt;
+    this.blast.update(simDt);
+    if (this.sunPending >= 0) {
+      this.sunPending -= realDt;
+      if (this.sunPending < 0 && tuning.super.sunExplode) this.sunBoom();
+    }
     const { gfx, hands, sfx } = this.d;
 
     if (this.boomIn >= 0) {
@@ -521,6 +547,9 @@ export class SuperPunch {
     this.charged = false;
     this.boomIn = -1;
     this.holed.clear();
+    this.sunBound.clear();
+    this.blast.reset();
+    this.sunPending = -1;
     for (const r of this.ribbons) r.hide();
     this.d.clouds.clearHoles();
     for (const r of [...this.rings, ...this.sonics, ...this.cones]) ((r.t = r.life), (r.mesh.visible = false));

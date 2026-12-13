@@ -21,6 +21,7 @@ const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3();
 const _e = new THREE.Euler();
+const _q2 = new THREE.Quaternion();
 const _v = new THREE.Vector3();
 const WHITE = new THREE.Color(0xffffff);
 
@@ -132,6 +133,70 @@ function sunToon(lit: number, mid: number, dark: number, world = false, cut: [nu
   });
 }
 
+// 태양 구: 3단 툰(보는 쪽 왼쪽 위 고정 빛) + 맞았을 때 딱 한 번 물방울 리플
+// - 평소엔 잔잔(계속 일렁이는 건 사용자가 원하지 않음)
+// - 맞으면: 물웅덩이에 물방울 하나 떨어진 것처럼 맞은 자리가 퐁 들어갔다 튕기고,
+//   고리 2~3겹 한 묶음이 표면 전체를 타고 퍼지며 잦아듦
+// 색은 따로 칠하지 않고(밝은 띠·열점은 AI 티가 난다고 해서 뺌) 출렁인 표면 기울기로 법선을 기울여 태양 자기 3단 명암으로만 보이게
+// 얼굴 층이 표면에 붙어 있어서 표면은 안쪽으로만 출렁인다(바깥으로 부풀면 얼굴을 덮음)
+// 물방울 리플: 고리 2~3겹 한 묶음(앞머리 둘레에만)이 초속 6m로 표면을 타고 퍼지며 잦아듦
+// 반환: 표면이 안쪽으로 들어간 깊이(m). slope: 맞은 자리에서 멀어지는 쪽으로의 기울기(d깊이/d거리)
+const RIPPLE_GLSL = /* glsl */ `
+  float ripple(vec3 dir, out float slope) {
+    float d = acos(clamp(dot(dir, uHit), -1.0, 1.0)) * uR; // 맞은 자리에서 표면 거리(m)
+    float x = d - uHitT * 6.0; // 앞머리 기준
+    float env = exp(-x * x * 0.9) * exp(-uHitT * 0.9); // 한 묶음, 갈수록 잦아듦
+    float c = 0.5 + 0.5 * cos(x * 3.6);
+    float r = c * env;
+    float dr = (-1.8 * sin(x * 3.6) - 1.8 * x * c) * env;
+    float a = exp(-uHitT * 3.0) * (0.55 + 0.45 * cos(uHitT * 14.0)); // 맞은 자리가 퐁 들어갔다 튕김
+    float dent = exp(-d * d * 0.5) * a;
+    slope = 0.45 * dr - 1.2 * d * dent;
+    return r * 0.45 + dent * 1.2;
+  }
+`;
+function sunBallMat(lit: number, mid: number, dark: number) {
+  const inc = (src: string) => src.replace('#include <sun_ripple>', RIPPLE_GLSL);
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uLit: { value: new THREE.Color(lit) },
+      uMid: { value: new THREE.Color(mid) },
+      uDark: { value: new THREE.Color(dark) },
+      uL: { value: new THREE.Vector3(-0.55, 0.6, 0.6).normalize() },
+      uHit: { value: new THREE.Vector3(0, 0, 1) }, // 맞은 자리(태양 자체 좌표, 단위)
+      uHitT: { value: 99 }, // 맞은 뒤 지난 시간
+      uR: { value: R },
+    },
+    vertexShader: inc(/* glsl */ `
+      uniform vec3 uHit;
+      uniform float uHitT, uR;
+      varying vec3 vN;
+      #include <sun_ripple>
+      void main() {
+        vec3 dir = normalize(position);
+        float slope;
+        float depth = ripple(dir, slope);
+        vec3 p = position - dir * depth;
+        // 법선 기울이기: 맞은 자리에서 멀어지는 접선 방향 g로, 깊이가 늘어나는 쪽이 오르막(조금 과장해 명암 단이 생기게)
+        vec3 g = dir * dot(dir, uHit) - uHit;
+        float glen = length(g);
+        vec3 n = dir;
+        if (glen > 1e-4) n = normalize(dir + (g / glen) * slope * 1.6);
+        vN = normalize(normalMatrix * n);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }`),
+    fragmentShader: inc(/* glsl */ `
+      uniform vec3 uLit, uMid, uDark, uL;
+      varying vec3 vN;
+      void main() {
+        float d = dot(normalize(vN), uL);
+        vec3 c = d > 0.25 ? uLit : d > -0.35 ? uMid : uDark;
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`),
+  });
+}
+
 // 구 표면에 붙이는 선·면(얼굴 Patch와 같은 방식): (u, v)는 정면 접평면 좌표(반지름 1 기준)
 class OnSphere {
   pos: number[] = [];
@@ -222,8 +287,8 @@ function lensShape(side: number) {
 const EX = 0.33, EY = 0.12, ERX = 0.2, ERY = 0.175, RIM = 0.035;
 const SUNY = new THREE.Color(0xffd83d);
 const MOUTH_IN = new THREE.Color(0x5a1a1f);
-type Expr = 'base' | 'blink' | 'surprise' | 'sleepy' | 'look' | 'cool' | 'grin' | 'pout' | 'shock';
-const ALL: Expr[] = ['base', 'blink', 'surprise', 'sleepy', 'look', 'cool', 'grin', 'pout', 'shock'];
+type Expr = 'base' | 'blink' | 'surprise' | 'sleepy' | 'look' | 'cool' | 'grin' | 'pout' | 'shock' | 'hurt';
+const ALL: Expr[] = ['base', 'blink', 'surprise', 'sleepy', 'look', 'cool', 'grin', 'pout', 'shock', 'hurt'];
 const FUN: Expr[] = ['sleepy', 'look', 'grin', 'pout', 'shock'];
 
 function arcPts(cx: number, cy: number, w: number, h: number, n = 20): [number, number][] {
@@ -324,6 +389,16 @@ function buildExpr(e: Expr): THREE.Mesh {
       o.ellipse(0, -0.16, 0.05, 0.065, INK, 0.01, 22);
       o.ellipse(0, -0.163, 0.03, 0.043, MOUTH_IN, 0.012, 18);
       break;
+    case 'hurt': {
+      // 필살로 날아온 인형에 맞음: 질끈 감은 > < 눈 + 크게 벌린 입
+      for (const sx of [-1, 1]) {
+        const x = sx * EX;
+        o.stroke([[x + sx * 0.15, EY + 0.13], [x - sx * 0.1, EY], [x + sx * 0.15, EY - 0.13]], 0.06, INK, 0.012); // 꼭짓점이 코 쪽(> <)
+      }
+      o.ellipse(0, -0.18, 0.11, 0.085, INK, 0.01, 26);
+      o.ellipse(0, -0.183, 0.075, 0.055, MOUTH_IN, 0.012, 22);
+      break;
+    }
     case 'sleepy':
       // 눈꺼풀이 위 절반을 덮은 졸린 눈 + 납작한 입
       for (const sx of [-1, 1]) {
@@ -351,6 +426,8 @@ function buildExpr(e: Expr): THREE.Mesh {
 export class Sun {
   readonly group = new THREE.Group();
   private rays = new THREE.Group();
+  private ballMat: THREE.ShaderMaterial;
+  private hitDir = new THREE.Vector3(0, 0, 1); // 맞은 자리(월드 방향, 태양 중심 기준)
   private glasses = new THREE.Group();
   private faces = new Map<Expr, THREE.Mesh>();
   private pupils: THREE.Mesh;
@@ -372,7 +449,9 @@ export class Sun {
 
   constructor(scene: THREE.Scene) {
     // 구
-    const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(R, 5), sunToon(0xffd83d, 0xffb726, 0xf39a1c));
+    // 물결이 실루엣까지 보이게 촘촘히(삼각형 약 1.3만)
+    this.ballMat = sunBallMat(0xffd83d, 0xffb726, 0xf39a1c);
+    const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(R, 24), this.ballMat);
     this.group.add(ball);
 
     // 표정마다 메시 하나(표면에 붙임), 보일 것만 켠다
@@ -472,6 +551,28 @@ export class Sun {
     this.bounceA = e === 'surprise' ? 0.14 : 0.07;
   }
 
+  get center() {
+    return this.group.position;
+  }
+  readonly radius = R;
+  private hurtT = 0;
+  private shakeT = 9;
+  // 필살로 날아온 인형에 맞음: 아야 표정 + 크게 찌그러졌다 튕김 + 부르르
+  // 퐁당: 맞은 표면 자리(월드)에서 물방울 리플 한 번
+  splash(at: THREE.Vector3) {
+    this.hitDir.subVectors(at, this.group.position).normalize();
+    this.ballMat.uniforms.uHitT.value = 0;
+  }
+
+  // 폭발: 아야 표정 + 크게 찌그러졌다 튕김 + 부르르
+  hit() {
+    this.hurtT = 1.6;
+    this.show('hurt');
+    this.bounceA = 0.3;
+    this.shakeT = 0;
+    if (this.gState === 'on' || this.gState === 'in') ((this.gState = 'out'), (this.gT = 0));
+  }
+
   // target: 눈으로 쫓을 것(날아가는 인형). 없으면 플레이어(카메라). alarm: 인형이 세게 날아가는 중 → 놀람
   update(dt: number, camera: THREE.Camera, target?: THREE.Vector3, alarm = false) {
     this.t += dt;
@@ -480,10 +581,22 @@ export class Sun {
     _q.setFromRotationMatrix(_m);
     this.group.quaternion.slerp(_q, 1 - Math.exp(-dt * 2));
     this.rays.rotation.z = -this.t * 0.12; // 보는 사람 기준 시계방향, 천천히
+    // 표면 물결: 맞은 자리는 월드에 고정(얼굴은 플레이어 쪽으로 도니 매 프레임 태양 자체 좌표로 바꿔 넘김)
+    const bu = this.ballMat.uniforms;
+    bu.uHitT.value += dt;
+    (bu.uHit.value as THREE.Vector3).copy(this.hitDir).applyQuaternion(_q2.copy(this.group.quaternion).invert());
     const breath = 1 + Math.sin(this.t * 1.5) * 0.02;
     this.bounceT += dt;
     const sq = this.bounceT < 0.6 ? -this.bounceA * Math.sin(this.bounceT * 25) * Math.exp(-this.bounceT * 8) : 0;
     this.group.scale.set(breath * (1 - sq * 0.6), breath * (1 + sq), breath * (1 - sq * 0.6));
+    // 맞으면 부르르(자리 흔들림)
+    this.shakeT += dt;
+    this.group.position.copy(SUN_DIR).multiplyScalar(DIST);
+    if (this.shakeT < 0.7) {
+      const a = 0.9 * Math.exp(-this.shakeT * 5);
+      this.group.position.x += Math.sin(this.shakeT * 61) * a;
+      this.group.position.y += Math.sin(this.shakeT * 47 + 1) * a;
+    }
 
     // 선글라스: 'none' → 'in'(이마 위에서 뿅 → 툭 내려 낌) → 'on' → 'out'(이마로 올림 → 뿅 사라짐)
     this.gT += dt;
@@ -522,7 +635,13 @@ export class Sun {
     this.exprT += dt;
     if (alarm) this.alarmT = 1.2; // 다 날아간 뒤에도 잠깐 더
     else this.alarmT -= dt;
-    if (worn) {
+    this.hurtT -= dt;
+    if (this.hurtT > 0) {
+      if (this.expr !== 'hurt') this.show('hurt');
+    } else if (this.expr === 'hurt') {
+      this.show('base');
+      this.nextBlink = rand(1.5, 3.5);
+    } else if (worn) {
       if (this.expr !== 'cool') this.show('cool');
     } else if (this.alarmT > 0) {
       if (this.expr !== 'surprise') this.show('surprise');
