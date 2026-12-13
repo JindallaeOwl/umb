@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RAPIER, GROUPS, G, groups, type Physics, type Owner } from '../physics/world';
 import { toonVertexMat, regOutline } from '../render/toon';
 import { rand } from '../core/pool';
+import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
 
 // 부서지는 벽: 방 벽 4면을 불규칙한 다각형 조각(보로노이)으로 미리 쪼개 둔다(실시간으로 쪼개지 않음).
@@ -13,8 +14,8 @@ import { tuning } from '../debug/tuning';
 // 외곽선: 붙어 있는 조각은 벽면 안에서만(옆으로만) 부풀려 이웃 조각 속에 숨긴다 → 이음매에는 선이 없고
 // 구멍 테두리·벽 윗단에만 선이 보인다. 떨어져 나간 조각은 사방으로 부풀려 온전한 외곽선.
 
-export const WALL_COLOR = 0x5f8f9c;
-export const BAND_COLOR = 0x4a7480;
+export const WALL_COLOR = PAL.wall;
+export const BAND_COLOR = PAL.band;
 export const WALL_H = 6;
 export const WALL_T = 1;
 const BAND_H = 1.1;

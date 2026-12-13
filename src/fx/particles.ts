@@ -3,6 +3,7 @@ import { puffyStar } from '../render/shapes';
 import { toonMat, regOutline } from '../render/toon';
 import { rand } from '../core/pool';
 import { smokeGeometry, smokeMaterial, syncSmokeUniforms } from './smoke';
+import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
 
 export type ParticleKind = 'tooth' | 'spit' | 'blood' | 'smoke' | 'chip' | 'star' | 'rubble' | 'grit';
@@ -103,10 +104,10 @@ const DEFS: Record<ParticleKind, KindDef> = {
   spit: { geo: dropGeometry(0.02), color: 0xd4f0ff, max: 160, gravity: 14, drag: 1.4, bounce: -1, grow: -0.45, drop: { emissive: 0x2c4a60, outline: 0.0055, stretch: 0.22 } },
   blood: { geo: dropGeometry(0.019), color: 0xd8262e, max: 160, gravity: 16, drag: 0.8, bounce: -1, grow: -0.2, drop: { emissive: 0x3a0508, outline: 0.0055, stretch: 0.2 } },
   smoke: { geo: smokeGeometry(), color: 0xf3ead8, max: 256, gravity: -0.6, drag: 3.5, bounce: 0.1, grow: 0.5, spin: 0.12, smoke: true },
-  chip: { geo: new THREE.BoxGeometry(0.09, 0.03, 0.05), color: 0xd9a05b, max: 140, gravity: 18, drag: 0.6, bounce: 0.3, grow: 0 },
-  rubble: { geo: rockGeometry(0.11, 'dodeca', 11), color: 0x5f8f9c, max: 140, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true, vary: 0.45, tint: [0.78, 1.1], floorR: 0.11, fadeOut: 0.6 },
+  chip: { geo: new THREE.BoxGeometry(0.09, 0.03, 0.05), color: PAL.crate, max: 140, gravity: 18, drag: 0.6, bounce: 0.3, grow: 0 },
+  rubble: { geo: rockGeometry(0.11, 'dodeca', 11), color: PAL.wall, max: 140, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true, vary: 0.45, tint: [0.78, 1.1], floorR: 0.11, fadeOut: 0.6 },
   // 아주 작은 부스러기(3~6cm): 돌 조각 사이 크기를 메운다. 꼬리 없음
-  grit: { geo: rockGeometry(0.035, 'octa', 5), color: 0x6a97a3, max: 300, gravity: 20, drag: 0.5, bounce: 0.3, grow: 0, vary: 0.45, tint: [0.7, 1.15], floorR: 0.035, fadeOut: 0.9 },
+  grit: { geo: rockGeometry(0.035, 'octa', 5), color: PAL.grit, max: 300, gravity: 20, drag: 0.5, bounce: 0.3, grow: 0, vary: 0.45, tint: [0.7, 1.15], floorR: 0.035, fadeOut: 0.9 },
   star: { geo: puffyStar(0.065), color: 0xffe14d, max: 40, gravity: 0, drag: 2.5, bounce: 0, grow: -1 },
 };
 

@@ -1,4 +1,5 @@
 import GUI from 'lil-gui';
+import { PASTEL, setPalette } from '../render/palette';
 import { tuning } from './tuning';
 
 export interface Stats {
@@ -20,6 +21,19 @@ export function createPanel(stats: Stats, onReset: () => void) {
   st.add(stats, 'triangles').listen().disable();
   st.add(stats, 'bodies').listen().disable();
   st.add(stats, 'pixelRatio').listen().disable();
+
+  const lk = gui.addFolder('look');
+  const L = tuning.look;
+  lk.add({ pastel: PASTEL }, 'pastel').name('pastel (새로고침)').onChange((v: boolean) => setPalette(v));
+  lk.add(L, 'colored');
+  lk.addColor(L, 'skyColor');
+  lk.addColor(L, 'shadeColor');
+  lk.add(L, 'ambient', 0, 4, 0.05);
+  lk.addColor(L, 'sunColor');
+  lk.add(L, 'sun', 0, 4, 0.05);
+  lk.add(L, 'rampDark', 0, 255, 1);
+  lk.add(L, 'rampMid', 0, 255, 1);
+  lk.close();
 
   const fx = gui.addFolder('fx');
   const f = tuning.fx;

@@ -21,6 +21,8 @@ import { Sfx } from './fx/audio';
 import { Impact } from './fx/impact';
 import { tuning } from './debug/tuning';
 import { setOutlines } from './render/toon';
+import { PAL } from './render/palette';
+import { Sun, Clouds } from './world/sun';
 import { createPanel, type Stats } from './debug/panel';
 
 const _n = new THREE.Vector3();
@@ -42,6 +44,9 @@ export class Game {
   private props!: Props;
   private walls!: Walls;
   private field!: Field;
+  private sun!: Sun;
+  private sunWatch = new THREE.Vector3();
+  private clouds!: Clouds;
   private cam = new CameraFX();
   private particles!: Particles;
   private smokeFx!: SmokeFx;
@@ -74,6 +79,8 @@ export class Game {
 
     buildArena(scene, this.phys);
     this.field = new Field(scene, ARENA_HALF + WALL_T);
+    this.sun = new Sun(scene);
+    this.clouds = new Clouds(scene);
     this.walls = new Walls(this.phys, scene, ARENA_HALF);
     this.props = new Props(this.phys, scene);
     this.dummies = [
@@ -170,7 +177,7 @@ export class Game {
 
     this.gfx.renderer.info.autoReset = false;
     // 개발 모드에서만 자동 테스트용으로 노출
-    if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = this;
+    if (import.meta.env.DEV) Object.assign(window, { __game: this, __tuning: tuning });
     await this.gfx.warmup();
     this.loop.start();
   }
@@ -391,7 +398,7 @@ export class Game {
     _clipLo[tx] = lo;
     _clipHi[tx] = hi;
     _n.set(0, 0, 0)[ax] = sg; // 면에 똑바로
-    const color = isWall || corner ? (_pt.y < 1.1 ? BAND_COLOR : WALL_COLOR) : 0xc2665a;
+    const color = isWall || corner ? (_pt.y < 1.1 ? BAND_COLOR : WALL_COLOR) : PAL.pillar;
     this.decals.dent(_pt, _n, dia, color, _clipLo, _clipHi);
   }
 
@@ -406,6 +413,18 @@ export class Game {
     this.player.eye(camera.position, f.alpha).add(this.cam.offset);
     camera.rotation.set(this.player.pitch + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z, 'YXZ');
     camera.updateMatrixWorld();
+    // 태양은 날아가는 인형(카메라에서 가장 먼 것)을 눈으로 쫓고, 없으면 플레이어를 본다
+    // 세게(18m/s 넘게, 날리는 속도 9~36) 날아가는 인형이 있으면 놀란다
+    let watch: THREE.Vector3 | undefined, far = 3, alarm = false;
+    for (const d of this.dummies) {
+      if (d.state !== 'flying') continue;
+      const c = d.center, dist = c.distanceTo(camera.position);
+      if (dist > far) ((far = dist), (watch = this.sunWatch.copy(c)));
+      const v = d.capsule.linvel();
+      if (v.x * v.x + v.y * v.y + v.z * v.z > 324) alarm = true;
+    }
+    this.sun.update(f.simDt, camera, watch, alarm);
+    this.clouds.update(f.simDt);
     this.field.update(this.now, camera.position); // 바람도 히트스톱 동안 같이 멈춘다
     this.sfx.listen(camera);
     const fov = this.gfx.baseFov + this.cam.fovOffset();
@@ -426,6 +445,7 @@ export class Game {
       this.player.yaw,
     );
     setOutlines(tuning.fx.outlines);
+    this.gfx.applyLook(tuning.look);
     for (const d of this.dummies) {
       d.viewer = camera.position;
       d.render(f.alpha, f.simDt);

@@ -3,17 +3,18 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { toonMesh, toonVertexMat, paint } from '../render/toon';
 import { WALL_COLOR, BAND_COLOR, WALL_H, WALL_T } from './walls';
+import { PAL } from '../render/palette';
 import { FIELD_COLORS, hillGeometry } from './field';
 
 export const ARENA_HALF = 13;
 export const YARD_HALF = 34; // 벽 너머 들판에서 허수아비·플레이어가 갈 수 있는 범위(투명 벽)
 
 const C = {
-  floor: 0xb9a68a,
-  floorPatch: 0xa8957a,
+  floor: PAL.floor,
+  floorPatch: PAL.floorPatch,
   yard: FIELD_COLORS.ground,
-  pillar: 0xc2665a,
-  trim: 0xe6d3a8,
+  pillar: PAL.pillar,
+  trim: PAL.trim,
 };
 
 function staticBox(

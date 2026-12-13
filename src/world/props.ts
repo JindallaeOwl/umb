@@ -4,6 +4,7 @@ import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { Interp } from '../physics/interp';
 import { toonMesh, toonVertexMat, paint } from '../render/toon';
 import { rand } from '../core/pool';
+import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
 
 type PropKind = 'crate' | 'chair';
@@ -20,7 +21,7 @@ interface Piece {
   local: THREE.Vector3;
 }
 
-const COLORS: Record<PropKind, number> = { crate: 0xd9a05b, chair: 0x9a6340 };
+const COLORS: Record<PropKind, number> = { crate: PAL.crate, chair: PAL.chair };
 
 // 상자: 겹치지 않는 판자 6장으로 미리 나눠 둔다
 const CRATE_PIECES: PieceDef[] = [
@@ -67,7 +68,7 @@ function getCrateGeo() {
   if (!crateGeo) {
     crateGeo = mergeGeometries([
       paint(new THREE.BoxGeometry(0.8, 0.8, 0.8), COLORS.crate),
-      paint(new THREE.BoxGeometry(0.82, 0.14, 0.82), 0xa86f35),
+      paint(new THREE.BoxGeometry(0.82, 0.14, 0.82), PAL.crateLid),
     ]);
   }
   return crateGeo;

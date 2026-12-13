@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Outfit } from './outfit';
+import { vivid } from '../render/palette';
 import { regOutline } from '../render/toon';
 
 // 연습용 몬스터 봉제 인형 외형: 이음새 없는 한 덩어리 몸 + 머리에 꿰매 붙인 조각(귀·뿔)
@@ -179,6 +180,15 @@ export const ORC: Species = {
     holes: [[0.24, 0.47, 0.16, 0.04]],
   },
 };
+
+// 파스텔 배경에서 도드라지게 캐릭터 몸·옷 색을 선명하게(palette.ts)
+for (const sp of [GOBLIN, HUMAN, ORC]) {
+  sp.color = vivid(sp.color);
+  const o = sp.outfit;
+  if (o.top) o.top.color = vivid(o.top.color);
+  if (o.bottom) o.bottom.color = vivid(o.bottom.color);
+  if (o.belt) o.belt.color = vivid(o.belt.color);
+}
 
 const sdSphere = (x: number, y: number, z: number, c: V3, r: number) => Math.hypot(x - c[0], y - c[1], z - c[2]) - r;
 // 타원체(근사)

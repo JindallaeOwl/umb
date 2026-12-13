@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { PAL } from '../render/palette';
 import { paint } from '../render/toon';
 
 // 벽 밖 잔디 들판: 풀잎(드로우콜 1) + 하늘 돔(1). 먼 언덕은 바닥 메시에 합친다(arena.ts, 드로우콜 0)
@@ -12,13 +13,13 @@ import { paint } from '../render/toon';
 // - 흔들림·숨기기(방 안, 먼 곳)는 전부 셰이더에서. CPU는 매 프레임 시간·카메라 위치만 넘긴다
 
 export const FIELD_COLORS = {
-  ground: 0x5f9a44, // 풀 뿌리색과 같게 맞춰 경계가 안 보이게
-  mid: 0x79b44e,
-  tip: 0xa6d667,
-  hill: 0x6aa64c,
-  hillFar: 0x8cbf72,
-  skyTop: 0x5aa8e6,
-  skyHorizon: 0xcfe8f5,
+  ground: PAL.grass, // 풀 뿌리색과 같게 맞춰 경계가 안 보이게
+  mid: PAL.grassMid,
+  tip: PAL.grassTip,
+  hill: PAL.hill,
+  hillFar: PAL.hillFar,
+  skyTop: PAL.skyTop,
+  skyHorizon: PAL.skyHorizon,
 };
 
 const BLADES = 5;

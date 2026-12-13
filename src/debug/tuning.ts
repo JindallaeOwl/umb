@@ -1,3 +1,4 @@
+import { PASTEL } from '../render/palette';
 // 타격감과 관련된 수치는 전부 여기 모은다. 디버그 패널이 이 객체를 직접 바꾼다.
 export const tuning = {
   player: {
@@ -152,6 +153,17 @@ export const tuning = {
     bruiseFade: 4,
     mergeDist: 0.45, // 이 거리(손 길이 배율) 안을 또 맞으면 같은 자리로 친다
     swell: 0.05, // 부어오르는 높이(손 길이 배율)
+  },
+  // 색감·명암
+  look: {
+    colored: true, // 색 있는 명암(끄면 예전 모습)
+    skyColor: PASTEL ? '#c4c6f4' : '#b4b6ef', // 반구광 위쪽(위를 향한 면)
+    shadeColor: PASTEL ? '#9088c8' : '#6b5fa3', // 반구광 아래쪽 = 그림자 쪽 색
+    ambient: PASTEL ? 1.85 : 1.5, // 파스텔은 그림자 쪽도 밝게 띄운다 // 반구광 세기(그림자 쪽 밝기)
+    sunColor: '#fff0da', // 햇빛(밝은 쪽은 따뜻하게)
+    sun: 2.7,
+    rampDark: 0, // 어두운 면이 받는 햇빛(0~255). 0이면 드리운 그림자와 같은 색
+    rampMid: 150, // 중간 면
   },
   fx: {
     outlines: true, // 모든 외곽선(디버그용 끄기)

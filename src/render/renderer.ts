@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { EffectComposer, EffectPass, RenderPass } from 'postprocessing';
+import { setToonRamp } from './toon';
+import { tuning } from '../debug/tuning';
+import { PAL } from './palette';
+import { SUN_DIR } from '../world/sun';
 import { PostFX } from './post';
 
 const MAX_PIXEL_RATIO = 1.5;
@@ -35,10 +39,10 @@ export class Graphics {
     container.appendChild(this.renderer.domElement);
 
     // 하늘 돔(field.ts)이 덮지만, 지평선 색을 바탕·안개에도 맞춰 들판 끝이 하늘에 녹아들게
-    this.scene.background = new THREE.Color(0xcfe8f5);
-    this.scene.fog = new THREE.Fog(0xcfe8f5, 40, 110);
+    this.scene.background = new THREE.Color(PAL.skyHorizon);
+    this.scene.fog = new THREE.Fog(PAL.skyHorizon, 40, 110);
 
-    this.camera = new THREE.PerspectiveCamera(this.baseFov, innerWidth / innerHeight, 0.05, 120);
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, innerWidth / innerHeight, 0.05, 200); // 지평선 구름까지
     this.handCamera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.01, 5);
 
     this.setupLights();
@@ -55,11 +59,41 @@ export class Graphics {
     window.addEventListener('resize', () => this.resize());
   }
 
+  private hemi!: THREE.HemisphereLight;
+  private sun!: THREE.DirectionalLight;
+  private handHemi!: THREE.HemisphereLight;
+  private handSun!: THREE.DirectionalLight;
+
+  /** 조명·명암 단계(디버그 패널 look). 색 있는 명암: 그림자 쪽은 햇빛 없이 차가운 반구광만 받아 푸른 보랏빛, 밝은 쪽은 따뜻한 햇빛 */
+  applyLook(L: typeof tuning.look) {
+    if (L.colored) {
+      this.hemi.color.set(L.skyColor);
+      this.hemi.groundColor.set(L.shadeColor);
+      this.hemi.intensity = L.ambient;
+      this.sun.color.set(L.sunColor);
+      this.sun.intensity = L.sun;
+      setToonRamp(L.rampDark, L.rampMid);
+    } else {
+      // 예전 모습(비교용)
+      this.hemi.color.set(0xdfe9f5);
+      this.hemi.groundColor.set(0x5a4a40);
+      this.hemi.intensity = 1.1;
+      this.sun.color.set(0xfff1dc);
+      this.sun.intensity = 2.4;
+      setToonRamp(70, 160);
+    }
+    this.handHemi.color.copy(this.hemi.color);
+    this.handHemi.groundColor.copy(this.hemi.groundColor);
+    this.handHemi.intensity = this.hemi.intensity * (1.2 / 1.1);
+    this.handSun.color.copy(this.sun.color);
+    this.handSun.intensity = this.sun.intensity * (2.2 / 2.4);
+  }
+
   private setupLights() {
-    const hemi = new THREE.HemisphereLight(0xdfe9f5, 0x5a4a40, 1.1);
+    const hemi = (this.hemi = new THREE.HemisphereLight(0xdfe9f5, 0x5a4a40, 1.1));
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
-    sun.position.set(9, 18, 6);
+    const sun = (this.sun = new THREE.DirectionalLight(0xfff1dc, 2.4));
+    sun.position.copy(SUN_DIR).setY(SUN_DIR.y * 2.4).normalize().multiplyScalar(22); // 하늘의 태양 쪽에서(그림자가 짧게 조금 더 높이서)
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     const s = sun.shadow.camera;
@@ -73,8 +107,8 @@ export class Graphics {
     sun.shadow.normalBias = 0.045;
     this.scene.add(sun);
 
-    this.handScene.add(new THREE.HemisphereLight(0xdfe9f5, 0x5a4a40, 1.2));
-    const handSun = new THREE.DirectionalLight(0xfff1dc, 2.2);
+    this.handScene.add((this.handHemi = new THREE.HemisphereLight(0xdfe9f5, 0x5a4a40, 1.2)));
+    const handSun = (this.handSun = new THREE.DirectionalLight(0xfff1dc, 2.2));
     handSun.position.set(0.6, 1, 0.4);
     this.handScene.add(handSun);
   }

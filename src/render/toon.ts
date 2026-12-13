@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
-// 3단계 계단식 명암
+// 3단계 계단식 명암: 햇빛을 받는 비율(어두운 면·중간·밝은 면). 디버그 패널 look에서 바꾼다
+const rampData = new Uint8Array([70, 160, 255]);
 const gradientMap = (() => {
-  const data = new Uint8Array([70, 160, 255]);
+  const data = rampData;
   const tex = new THREE.DataTexture(data, data.length, 1, THREE.RedFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
@@ -11,6 +12,13 @@ const gradientMap = (() => {
   tex.needsUpdate = true;
   return tex;
 })();
+
+export function setToonRamp(dark: number, mid: number) {
+  if (rampData[0] === dark && rampData[1] === mid) return;
+  rampData[0] = dark;
+  rampData[1] = mid;
+  gradientMap.needsUpdate = true;
+}
 
 const matCache = new Map<number, THREE.MeshToonMaterial>();
 
