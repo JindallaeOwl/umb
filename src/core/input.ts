@@ -15,7 +15,8 @@ const KEY_MAP: Record<string, Action> = {
   KeyR: 'reset',
   Digit1: 'item', // 쥬스 캔 꺼내기·집어넣기
   // 트랙패드용: 마우스 버튼과 똑같이 누르고 있는 동안 유지된다(차지·던지기도 동일)
-  KeyF: 'grab', // 멱살 잡기 (떼면 던지기)
+  KeyQ: 'grab', // 멱살 잡기 (떼면 던지기)
+  KeyF: 'grab', // 같은 동작의 대체 키(써 보고 편한 쪽만 남길 것)
   KeyE: 'slap', // 싸대기 (잡은 채 꾹 누르면 차지)
 };
 
