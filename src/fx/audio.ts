@@ -450,6 +450,50 @@ export class Sfx {
     send.connect(this.reverbSend);
   }
 
+  // 필살 한 방이 터지는 '콰아앙': 정적 뒤에 묵직한 층을 한꺼번에(낮게 늘인 폭발·쾅·퍽 + 공기 '펑' + 긴 저음)
+  superBoom(p?: THREE.Vector3) {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.spot(p);
+    this.sample('boom', 1, 0.72, { reverb: 0.7, dest: out });
+    this.sample('boom', 0.7, 0.55, { reverb: 0.5, dest: out, at: t + 0.05 });
+    this.sample('slam', 0.9, 0.8, { reverb: 0.4, dest: out });
+    this.sample('punch', 0.9, 0.7, { dest: out });
+    this.thump(ctx, t, 90, 28, 0.9, 0.9, out);
+    // 공기가 찢어지는 소리: 잡음 대역이 위에서 아래로 쓸려 내려간다
+    const f = this.filter(ctx, 'bandpass', 3000, 0.8);
+    f.frequency.setValueAtTime(3500, t);
+    f.frequency.exponentialRampToValueAtTime(300, t + 0.6);
+    this.chain(this.noiseSrc(ctx, t, 0.8), f, this.env(ctx, 0.5, 0.005, 0.5, t), out);
+  }
+
+  // 버프 중 심장 박동 '둥-둥'
+  heartbeat() {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.thump(ctx, t, 75, 40, 0.32, 0.14);
+    this.thump(ctx, t + 0.17, 68, 38, 0.22, 0.14);
+  }
+
+  // 하늘 멀리 반짝 별 '반짝'
+  twinkle() {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (const [f, peak, d] of [
+      [2400, 0.12, 0],
+      [3200, 0.08, 0.06],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      osc.frequency.value = f;
+      this.chain(osc, this.env(ctx, peak, 0.003, 0.3, t + d), this.master);
+      osc.start(t + d);
+      osc.stop(t + d + 0.4);
+    }
+  }
+
   // 대시 '휙': 휘두르기 소리를 낮게 시작해 끌어올림. 내 몸이 내는 소리라 위치 없이,
   // 압축기를 거치지 않고 바로 출력(거치면 곧이어 친 따귀 소리가 눌려 작아짐)
   private dashOut: GainNode | null = null;

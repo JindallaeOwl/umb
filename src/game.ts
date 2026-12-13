@@ -23,6 +23,7 @@ import { tuning } from './debug/tuning';
 import { setOutlines } from './render/toon';
 import { PAL } from './render/palette';
 import { Sun, Clouds } from './world/sun';
+import { SuperPunch } from './fx/superPunch';
 import { createPanel, type Stats } from './debug/panel';
 
 const _n = new THREE.Vector3();
@@ -40,6 +41,7 @@ export class Game {
   private player!: Player;
   private hands!: Hands;
   private slap!: SlapSystem;
+  private superPunch!: SuperPunch;
   private dummies: Dummy[] = [];
   private props!: Props;
   private walls!: Walls;
@@ -153,6 +155,17 @@ export class Game {
         this.particles.burst('star', pos, _n.set(0, 1, 0), 4, [2, 4], 1, [0.3, 0.5], [0.8, 1.2]);
       };
     }
+    this.superPunch = new SuperPunch(scene, this.gfx.handScene, {
+      loop: this.loop,
+      gfx: this.gfx,
+      cam: this.cam,
+      particles: this.particles,
+      sfx: this.sfx,
+      hands: this.hands,
+      props: this.props,
+      dummies: this.dummies,
+      clouds: this.clouds,
+    });
     this.slap = new SlapSystem({
       input: this.input,
       player: this.player,
@@ -168,12 +181,19 @@ export class Game {
         this.crossPop = Math.max(this.crossPop, 0.4 + s);
         this.hands.impact(s);
       },
+      superReady: () => this.superPunch.charged,
+      // 조준점 쪽으로: 화면 가운데 시선이 먼 곳(120m)에 닿는 자리를 향해 인형 자리에서 날린다
+      onSuper: (dm, p, dir) => {
+        const aim = this.gfx.camera.position.clone().addScaledVector(dir, 120);
+        this.superPunch.strike(dm, p, aim.sub(dm.center).normalize());
+      },
     });
 
-    const panel = createPanel(this.stats, () => this.reset());
+    const panel = createPanel(this.stats, () => this.reset(), () => this.superPunch.drink());
     this.input.onLock.push(() => this.sfx.resume());
     this.input.onKey.push((code) => {
       if (code === 'Backquote') panel.toggle();
+      if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(캔 아이템 전 임시)
     });
 
     this.gfx.renderer.info.autoReset = false;
@@ -189,6 +209,7 @@ export class Game {
     this.props.reset();
     this.walls.reset();
     for (const d of this.dummies) d.reset();
+    this.superPunch.reset();
     this.particles.clear();
     this.smokeFx.clear();
     this.decals.clear();
@@ -211,6 +232,13 @@ export class Game {
 
     const ragdolls = this.dummies.filter((d) => d.limp).length;
     for (const d of this.dummies) d.postStep(dt, this.now, ragdolls);
+    // 필살 한 방에 맞아 날아가는 인형: 꼬리·소닉붐·구름 뚫기, 멀리 가면 반짝 별
+    for (const d of this.dummies) {
+      if (!d.superFly || !d.flying) continue;
+      d.superT += dt;
+      this.superPunch.trail(d);
+      if (this.superPunch.done(d)) this.superPunch.vanish(d);
+    }
     this.props.step(dt);
     this.walls.step(dt);
     this.rubbleBonk();
@@ -290,7 +318,7 @@ export class Game {
       const prop = this.props.get(other.id);
       if (prop.broken || speed < c.breakSpeed) return;
       prop.shatter(v);
-      d.setFlightVelocity(v.multiplyScalar(c.breakKeep));
+      d.setFlightVelocity(v.multiplyScalar(d.superFly ? 1 : c.breakKeep));
       this.impact.hit({ strength: clamp(speed / 35, 0, 1), point: prop.position, dir, kind: 'break' });
       return;
     }
@@ -299,8 +327,8 @@ export class Game {
       const o = this.dummies[other.id];
       if (!o.standing || speed < 5) return;
       o.react(clamp(speed / 30, 0, 1), dir);
-      o.launch(v.clone().multiplyScalar(c.chainTransfer / o.type.launchMul));
-      d.setFlightVelocity(v.multiplyScalar(c.chainKeep));
+      o.launch(v.clone().multiplyScalar((d.superFly ? 0.4 : c.chainTransfer) / o.type.launchMul));
+      d.setFlightVelocity(v.multiplyScalar(d.superFly ? 1 : c.chainKeep));
       _pt.copy(d.center).add(o.center).multiplyScalar(0.5);
       this.impact.hit({ strength: clamp(speed / 30, 0, 1), point: _pt.clone(), dir, kind: 'chain', gore: true });
       return;
@@ -330,7 +358,7 @@ export class Game {
         if (this.now - this.wallHitAt[d.id] < 0.1) return;
         this.wallHitAt[d.id] = this.now;
       }
-      const s = clamp(into / 32, 0, 1);
+      const s = d.superFly && other.kind === 'wall' ? 1 : clamp(into / 32, 0, 1); // 필살 한 방은 벽을 무조건 뚫는다
       const isFloor = _n.y > 0.7;
       _pt.copy(d.center).addScaledVector(_n, -d.reach(_n)); // 누워 날아가면(총알) 머리 끝이 닿은 자리
       if (isFloor) _pt.y = 0;
@@ -343,7 +371,7 @@ export class Game {
           const halfU = d.reach(this.walls.tangent(other.id)) + 0.1;
           const halfY = d.reach(_up) + 0.1;
           for (const cell of this.walls.smash(other.id, _pt, v, s, d.center, halfU, halfY)) this.decals.hideCracksIn(cell.rest, cell.rad * 0.7);
-          d.setFlightVelocity(v.clone().multiplyScalar(W.breakKeep));
+          d.setFlightVelocity(v.clone().multiplyScalar(d.superFly ? 1 : W.breakKeep));
           this.particles.burst('rubble', _pt, dir, 10 + Math.floor(s * 8), [3, 9], 0.9, [1.2, 2], [0.8, 1.6], true);
           this.particles.burst('grit', _pt, dir, 25 + Math.floor(s * 20), [3, 12], 1.1, [2.5, 4.5], [0.6, 1.5]);
           this.smokeFx.breach(_pt, _n, dir, WALL_T);
@@ -425,6 +453,7 @@ export class Game {
       if (v.x * v.x + v.y * v.y + v.z * v.z > 324) alarm = true;
     }
     this.sun.update(f.simDt, camera, watch, alarm);
+    this.superPunch.update(f.realDt, f.simDt, camera);
     this.clouds.update(f.simDt);
     this.field.update(this.now, camera.position); // 바람도 히트스톱 동안 같이 멈춘다
     this.sfx.listen(camera);

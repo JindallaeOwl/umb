@@ -578,6 +578,8 @@ export class Hands {
   private charging = 0; // 차지 진행도 0~1
   private isCharging = false;
   private flashT = 0;
+  superGlow = 0; // 필살 버프(0~1): 오른손 장갑이 금빛으로 맥박 친다
+  private glowT = 0;
   private bobT = 0;
   private bobAmt = 0;
   private look = new THREE.Vector2(); // 부드럽게 거른 시점 회전 속도(라디안/초)
@@ -686,6 +688,11 @@ export class Hands {
 
   flash() {
     this.flashT = 0.18;
+  }
+
+  // 오른손 장갑 자리(손 장면 좌표)
+  gloveWorld(out: THREE.Vector3) {
+    return this.right.root.getWorldPosition(out);
   }
 
   // 맞히는 순간: 손이 납작하게 찌그러지고 팔이 출렁인다
@@ -830,7 +837,9 @@ export class Hands {
     // 차지할수록 장갑이 달아오르고, 퍼펙트 순간엔 금빛으로 번쩍
     this.flashT = Math.max(0, this.flashT - realDt);
     const m = this.right.mat;
+    this.glowT += realDt;
     if (this.flashT > 0) m.color.lerpColors(_white, _gold, this.flashT / 0.18);
+    else if (this.superGlow > 0.01) m.color.lerpColors(_white, _gold, this.superGlow * (0.55 + 0.35 * Math.sin(this.glowT * 9)));
     else m.color.lerpColors(_white, _hot, this.isCharging ? this.charging * 0.7 : 0);
   }
 

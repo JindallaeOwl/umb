@@ -13,6 +13,26 @@ export const tuning = {
     chargeMoveScale: 0.4,
     mouseSensitivity: 0.0022,
   },
+  super: {
+    freeze: 0.34, // 맞는 순간 멈추는 시간(초). 이 동안 흑백 반전 컷이 여러 장 지나간다
+    speed: 80, // 날아가는 속도(m/s)
+    fovMul: 2.2, // FOV 킥 배율(fx.fovKickMax 기준)
+    ringSize: 7, // 충격파 고리 반지름(m)
+    blastRadius: 6.5, // 주변 사물·인형을 휩쓰는 반경(m)
+    coneLength: 16, // 맞은 순간 때린 방향으로 뻗는 바람 원뿔 길이(m)
+    coneRadius: 5, // 원뿔 끝 반지름(m)
+    sonicCount: 7, // 날아가는 동안 연달아 터지는 소닉붐 고리 개수
+    sonicGap: 0.03, // 소닉붐 고리 간격(초)
+    sonicSize: 2.2, // 소닉붐 고리 반지름(m)
+    trailWidth: 0.35, // 하얀 리본 꼬리 굵기(m). 굵으면 인형이 가려짐
+    trailLife: 0.45, // 꼬리가 남아 있는 시간(초)
+    flyTime: 1.8, // 날아가기 시작해 반짝 별이 되기까지(초). 80m/s면 145m쯤(175m 넘으면 무조건 별, 카메라 먼 평면 200m)
+    cloudHole: 4, // 구름에 뚫리는 구멍 반지름(m)
+    cloudHoleTime: 3.5, // 구멍이 메워지기까지(초)
+    starSize: 8, // 반짝 별 크기(m). 145m쯤 멀리서 뜨므로 예전(70m에 5)보다 화면에선 조금 작게
+    respawn: 2.6, // 사라진 뒤 제자리에 뿅 하기까지(초)
+    aura: 1, // 버프 중 화면 가장자리 기운 세기
+  },
   hands: {
     jiggle: 1, // 점프·착지·대시 반동 세기
     stiffness: 140,

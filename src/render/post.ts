@@ -13,6 +13,9 @@ uniform float uFlashMode;
 uniform float uVignette;
 uniform float uLines;
 uniform float uLineSeed;
+uniform float uAura;
+uniform float uAuraBeat;
+uniform float uTime;
 
 void mainUv(inout vec2 uv) {
   if (uShockAmp > 0.0) {
@@ -60,6 +63,16 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   v.x *= uAspect;
   c *= 1.0 - uVignette * smoothstep(0.35, 1.0, length(v));
 
+  if (uAura > 0.0) {
+    // 필살 버프: 화면 가장자리에 붉은·금빛 기운이 일렁이며 맥박 친다
+    float r = length(v);
+    float ang = atan(v.y, v.x);
+    float wob = 0.05 * sin(ang * 7.0 + uTime * 5.0) + 0.04 * sin(ang * 13.0 - uTime * 7.0);
+    float e = smoothstep(0.42 - uAuraBeat * 0.08, 0.95, r + wob);
+    vec3 col = mix(vec3(1.0, 0.22, 0.08), vec3(1.0, 0.82, 0.25), smoothstep(0.6, 1.0, r + wob * 2.0));
+    c = mix(c, col, e * uAura * (0.55 + uAuraBeat * 0.3));
+  }
+
   if (uFlash > 0.0) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     vec3 inv = vec3(step(l, 0.4));
@@ -85,6 +98,9 @@ export class ImpactEffect extends Effect {
         ['uVignette', new THREE.Uniform(0.3)],
         ['uLines', new THREE.Uniform(0)],
         ['uLineSeed', new THREE.Uniform(0)],
+        ['uAura', new THREE.Uniform(0)],
+        ['uAuraBeat', new THREE.Uniform(0)],
+        ['uTime', new THREE.Uniform(0)],
       ]),
     });
   }
@@ -103,6 +119,11 @@ export class PostFX {
   private flashFrames = 0; // 프레임이 낮아도 반전·빨강 두 장면을 최소 1프레임씩 보여 준다
   private lines = 0;
   charge = 0;
+  aura = 0; // 필살 버프 기운(0~1)
+  auraBeat = 0; // 심장 박동 때 1 → 빠르게 줄어듦
+  private time = 0;
+  private seq: [number, number][] = []; // 임팩트 프레임 컷 순서: [길이(초), 0 그대로 / 1 흑백 반전 / 2 빨강]
+  private seqT = 0;
 
   shock(screen: THREE.Vector2, strength: number) {
     (this.effect.u('uCenter').value as THREE.Vector2).copy(screen);
@@ -114,6 +135,12 @@ export class PostFX {
     this.flashT = duration;
     this.flashDur = duration;
     this.flashFrames = 2;
+  }
+
+  // 여러 컷짜리 임팩트 프레임(필살기): 히트스톱 동안 실제 시간으로 진행
+  flashSeq(steps: [number, number][]) {
+    this.seq = steps.slice();
+    this.seqT = 0;
   }
 
   speedLines(strength: number) {
@@ -131,8 +158,24 @@ export class PostFX {
     e.u('uShockRadius').value = 0.02 + t * 0.75;
     e.u('uShockAmp').value = t < 1 ? this.shockStrength * 0.035 * (1 - t) * (1 - t) : 0;
 
+    this.time += realDt;
+    e.u('uTime').value = this.time;
+    this.auraBeat = Math.max(0, this.auraBeat - realDt * 3);
+    e.u('uAura').value = this.aura;
+    e.u('uAuraBeat').value = this.auraBeat;
+
     // 임팩트 프레임: 앞 절반은 흑백 반전, 뒤 절반은 빨강
-    if (this.flashT > 0 || this.flashFrames > 0) {
+    if (this.seq.length > 0) {
+      // 컷마다 최소 1프레임은 보이게(프레임이 낮아도 건너뛰지 않음)
+      const [dur, mode] = this.seq[0];
+      e.u('uFlash').value = mode > 0 ? 1 : 0;
+      e.u('uFlashMode').value = mode;
+      this.seqT += realDt;
+      if (this.seqT >= dur) {
+        this.seqT = 0;
+        this.seq.shift();
+      }
+    } else if (this.flashT > 0 || this.flashFrames > 0) {
       e.u('uFlash').value = 1;
       e.u('uFlashMode').value = this.flashFrames === 2 || this.flashT > this.flashDur * 0.5 ? 1 : 2;
       this.flashFrames = Math.max(0, this.flashFrames - 1);

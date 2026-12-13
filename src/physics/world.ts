@@ -23,6 +23,8 @@ export const GROUPS = {
   player: groups(G.PLAYER, SOLID | G.DUMMY | G.PROP),
   dummy: groups(G.DUMMY, SOLID | G.DUMMY | G.PLAYER | G.PROP | G.RAGDOLL),
   dummyHeld: groups(G.DUMMY, SOLID | G.PROP | G.RAGDOLL),
+  // 필살 한 방에 날아가는 중: 기둥·바닥(고정물)은 통과하고 벽 조각·사물·인형에만 부딪힌다(기둥에 막혀 멈춰 있었음)
+  dummySuper: groups(G.DUMMY, G.WALL | G.DUMMY | G.PROP | G.RAGDOLL),
   // 래그돌끼리도 부딪힌다(팔이 몸통을 뚫지 않게). 관절로 바로 이어진 부위끼리는 관절에서 접촉을 끈다
   ragdoll: groups(G.RAGDOLL, SOLID | G.PROP | G.DEBRIS | G.DUMMY | G.RAGDOLL),
   prop: groups(G.PROP, SOLID | G.PLAYER | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS),

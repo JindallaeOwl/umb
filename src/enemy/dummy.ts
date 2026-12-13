@@ -213,6 +213,9 @@ export class Dummy {
   private carryP = new THREE.Vector3(); // 축 늘어져 잡혔을 때 몸통 위치(손을 부드럽게 따라간다)
   private carryQ = new THREE.Quaternion();
   readonly preVel = new THREE.Vector3();
+  superT = 0; // 필살로 날아간 시간(어디 끼어도 일정 시간 뒤 사라지게)
+  superFly = false; // 필살 한 방에 맞아 중력 없이 초고속으로 날아가는 중(벽은 무조건 뚫는다)
+  private goneT = -1; // 하늘 너머로 사라져 안 보이는 남은 시간(<0 이면 아님)
   private spawnPop = -1; // 제자리에 '뿅' 다시 설 때 크기 튀기는 시간 (<0 이면 끝)
   /** 사라지거나(appear=false) 다시 나타날 때(appear=true) — 먼지·소리용 */
   onPoof?: (pos: THREE.Vector3, appear: boolean) => void;
@@ -481,7 +484,11 @@ export class Dummy {
   }
 
   get standing() {
-    return this.state === 'idle' || this.state === 'stunned';
+    return (this.state === 'idle' || this.state === 'stunned') && this.goneT < 0;
+  }
+
+  get gone() {
+    return this.goneT >= 0;
   }
 
   get flying() {
@@ -707,6 +714,26 @@ export class Dummy {
     this.pickFlyStyle(v);
   }
 
+  // 필살 한 방: 중력·감속 없이 머리부터 일직선, 빠르게 빙글
+  launchSuper(vel: THREE.Vector3) {
+    this.launch(vel.clone().divideScalar(this.type.launchMul)); // 종족 무게와 상관없이 같은 속도
+    this.flyStyle = 'bullet';
+    this.flyRate = tuning.flight.bulletSpinFast * 1.5;
+    this.capsule.setGravityScale(0, true);
+    this.capsule.setLinearDamping(0);
+    this.collider.setCollisionGroups(GROUPS.dummySuper);
+    this.superFly = true;
+    this.superT = 0;
+  }
+
+  // 하늘 너머로 사라짐: 안 보이고 부딪히지 않다가 delay초 뒤 제자리에 뿅
+  vanish(delay: number) {
+    this.reset();
+    this.capsule.setEnabled(false);
+    this.root.visible = false;
+    this.goneT = delay;
+  }
+
   // 날아가는 모양을 뽑는다(비율은 디버그 패널 flight)
   private pickFlyStyle(v: THREE.Vector3) {
     const F = tuning.flight;
@@ -772,6 +799,7 @@ export class Dummy {
 
   // ── 래그돌 ────────────────────────────────
   toRagdoll(now: number) {
+    this.superFly = false;
     if (this.state === 'grabbed') this.release();
     this.setState('ragdoll');
     this.ragdollStart = now;
@@ -886,6 +914,9 @@ export class Dummy {
   }
 
   reset() {
+    this.superFly = false;
+    this.goneT = -1;
+    this.root.visible = true;
     if (this.state === 'grabbed') this.release();
     this.parts[TORSO].body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
     for (const p of this.parts) {
@@ -955,6 +986,16 @@ export class Dummy {
   }
 
   postStep(dt: number, now: number, ragdollCount: number) {
+    if (this.goneT >= 0) {
+      this.goneT -= dt;
+      if (this.goneT < 0) {
+        this.capsule.setEnabled(true);
+        this.root.visible = true;
+        this.spawnPop = 0;
+        this.onPoof?.(new THREE.Vector3(this.home.x, this.centerY, this.home.z), true);
+      }
+      return;
+    }
     this.stateTime += dt;
     this.sinceHit += dt;
     const d = tuning.dummy;

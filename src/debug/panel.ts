@@ -11,7 +11,7 @@ export interface Stats {
 }
 
 // 튜닝용 패널. 기본은 숨김, ` 키로 연다.
-export function createPanel(stats: Stats, onReset: () => void) {
+export function createPanel(stats: Stats, onReset: () => void, onJuice: () => void) {
   const gui = new GUI({ title: 'tuning', width: 300 });
   gui.hide();
 
@@ -218,6 +218,29 @@ export function createPanel(stats: Stats, onReset: () => void) {
   mk.add(mm, 'bruiseFade', 0.1, 10, 0.1);
   mk.add(mm, 'mergeDist', 0, 1.5, 0.05);
   mk.add(mm, 'swell', 0, 0.2, 0.005);
+
+  const su = gui.addFolder('super (필살)');
+  su.add({ drink: onJuice }, 'drink').name('쥬스 마시기 (J)');
+  const SU = tuning.super;
+  su.add(SU, 'freeze', 0.05, 0.8, 0.01);
+  su.add(SU, 'speed', 30, 150, 1);
+  su.add(SU, 'fovMul', 0, 4, 0.1);
+  su.add(SU, 'ringSize', 1, 20, 0.5);
+  su.add(SU, 'blastRadius', 0, 15, 0.5);
+  su.add(SU, 'coneLength', 0, 40, 0.5);
+  su.add(SU, 'coneRadius', 0, 15, 0.25);
+  su.add(SU, 'sonicCount', 0, 12, 1);
+  su.add(SU, 'sonicGap', 0.01, 0.1, 0.005);
+  su.add(SU, 'sonicSize', 0.5, 6, 0.1);
+  su.add(SU, 'trailWidth', 0.05, 1.5, 0.05);
+  su.add(SU, 'trailLife', 0.1, 1.5, 0.05);
+  su.add(SU, 'flyTime', 0.2, 2.2, 0.05);
+  su.add(SU, 'cloudHole', 0.5, 10, 0.25);
+  su.add(SU, 'cloudHoleTime', 0.5, 10, 0.25);
+  su.add(SU, 'starSize', 1, 15, 0.5);
+  su.add(SU, 'respawn', 0.5, 6, 0.1);
+  su.add(SU, 'aura', 0, 2, 0.05);
+  su.close();
 
   const pl = gui.addFolder('player');
   const p = tuning.player;

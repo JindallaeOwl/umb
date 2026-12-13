@@ -39,6 +39,8 @@ export interface SlapDeps {
   post: PostFX;
   cam: CameraFX;
   onHit: (strength: number) => void;
+  superReady: () => boolean; // 쥬스 버프가 걸려 있나
+  onSuper: (dm: Dummy, point: THREE.Vector3, dir: THREE.Vector3) => void; // 필살 한 방(연출·날리기는 저쪽에서)
 }
 
 // 오른손 싸대기 / 왼손 잡기 / 차지 싸대기 상태 관리
@@ -54,7 +56,7 @@ export class SlapSystem {
   private chargeT = 0;
   private chargeTier = 0;
   private perfectPlayed = false;
-  private pending: { strength: number; launch: boolean; t: number } | null = null;
+  private pending: { strength: number; launch: boolean; full: boolean; t: number } | null = null;
   private ringEl = document.querySelector<SVGSVGElement>('#charge')!;
   private ringArc = document.querySelector<SVGCircleElement>('#charge .ring')!;
 
@@ -472,11 +474,11 @@ export class SlapSystem {
     this.d.hands.chargeRelease(RELEASE_DUR, RELEASE_HIT / RELEASE_DUR);
     this.d.sfx.whoosh(strength);
     // 판정은 손이 얼굴에 닿는 순간에 한다
-    this.pending = { strength, launch: level === 2 || perfect, t: 0 };
+    this.pending = { strength, launch: level === 2 || perfect, full: t >= s.fullTime, t: 0 };
   }
 
   private applyRelease() {
-    const { strength, launch } = this.pending!;
+    const { strength, launch, full } = this.pending!;
     this.pending = null;
     const s = tuning.slap;
     if (this.heldProp) {
@@ -487,6 +489,16 @@ export class SlapSystem {
     if (!dm) return;
     this.aim();
     const swingDir = _left.clone();
+    // 쥬스 버프 + 풀차지: 필살 한 방
+    if (launch && full && this.d.superReady()) {
+      const at = this.strike(dm, 1, 1);
+      dm.react(1, swingDir);
+      this.d.onHit(1);
+      this.d.onSuper(dm, at.point, _fwd.clone());
+      this.held = null;
+      this.d.hands.letGo();
+      return;
+    }
     const at = this.strike(dm, strength, 1);
     dm.react(strength, swingDir);
     // 히트스톱은 날려 보낼 때(2단·풀차지)만. 잡은 채 살살 때리는 1단은 없이

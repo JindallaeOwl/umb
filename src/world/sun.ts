@@ -26,19 +26,37 @@ const WHITE = new THREE.Color(0xffffff);
 
 // 태양은 햇빛을 등지고 보이므로 장면 조명 대신, 보는 쪽 왼쪽 위에서 오는 고정 빛으로 계단 명암(3단)
 // world=true면 월드 공간 햇빛(SUN_DIR) 기준(구름), 아니면 보는 쪽 왼쪽 위 고정 빛(태양 자신)
-function sunToon(lit: number, mid: number, dark: number, world = false, cut: [number, number] = [0.25, -0.35], light?: THREE.Vector3) {
+const HOLES = 4; // 구름 구멍 최대 개수(무늬마다)
+function sunToon(lit: number, mid: number, dark: number, world = false, cut: [number, number] = [0.25, -0.35], light?: THREE.Vector3, holes = false) {
+  const defines: Record<string, string> = {};
+  if (world) defines.WORLD_LIGHT = '';
+  if (holes) defines.HOLES = String(HOLES);
   return new THREE.ShaderMaterial({
+    // 구멍이 있으면 안쪽 면도 그린다(구멍 너머로 보이는 안쪽 벽 = 터널)
+    side: holes ? THREE.DoubleSide : THREE.FrontSide,
+    alphaToCoverage: holes, // 구멍 가장자리를 MSAA로 부드럽게(잘라낸 경계가 계단처럼 날카로웠음)
     uniforms: {
+      uHoleO: { value: Array.from({ length: HOLES }, () => new THREE.Vector4(0, 0, 0, 0)) },
+      uHoleD: { value: Array.from({ length: HOLES }, () => new THREE.Vector4(0, 0, 1, -1)) },
+      uTime: { value: 0 },
       uLit: { value: new THREE.Color(lit) },
       uMid: { value: new THREE.Color(mid) },
       uDark: { value: new THREE.Color(dark) },
       uL: { value: light ?? (world ? SUN_DIR.clone() : new THREE.Vector3(-0.55, 0.6, 0.6).normalize()) },
       uCut: { value: new THREE.Vector2(...cut) },
     },
-    defines: world ? { WORLD_LIGHT: '' } : {},
+    defines,
     vertexShader: /* glsl */ `
       varying vec3 vN;
+      #ifdef HOLES
+        varying vec3 vLocal;
+        flat varying float vInst;
+      #endif
       void main() {
+        #ifdef HOLES
+          vLocal = position;
+          vInst = float(gl_InstanceID);
+        #endif
         vec4 p = vec4(position, 1.0);
         vec3 n = normal;
         #ifdef USE_INSTANCING
@@ -57,10 +75,57 @@ function sunToon(lit: number, mid: number, dark: number, world = false, cut: [nu
       uniform vec3 uLit, uMid, uDark, uL;
       uniform vec2 uCut;
       varying vec3 vN;
+      #ifdef HOLES
+        // 구멍: 구름 자체 좌표의 직선(xyz 한 점·w 반지름 / xyz 방향·w 인스턴스 번호, -1이면 없음) 둘레 원기둥을 잘라낸다
+        uniform float uTime;
+        // 값 노이즈(연기처럼 들쭉날쭉한 구멍 가장자리용)
+        float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+        float vnoise(vec3 p) {
+          vec3 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+                     mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+        }
+        uniform vec4 uHoleO[HOLES];
+        uniform vec4 uHoleD[HOLES];
+        varying vec3 vLocal;
+        flat varying float vInst;
+      #endif
       void main() {
         float d = dot(normalize(vN), uL);
         vec3 c = d > uCut.x ? uLit : d > uCut.y ? uMid : uDark;
-        gl_FragColor = vec4(c, 1.0);
+        float alpha = 1.0;
+        #ifdef HOLES
+          float rim = 0.0;
+          for (int i = 0; i < HOLES; i++) {
+            if (uHoleO[i].w <= 0.0 || abs(uHoleD[i].w - vInst) > 0.5) continue;
+            vec3 dir = uHoleD[i].xyz;
+            vec3 q = vLocal - uHoleO[i].xyz;
+            // 구멍 둘레 각도: 축에 수직인 고정 두 축 기준
+            vec3 u = normalize(cross(dir, abs(dir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+            vec3 w = cross(dir, u);
+            float ang = atan(dot(q, w), dot(q, u));
+            float r0 = uHoleO[i].w;
+            float dd = length(cross(q, dir));
+            // 연기처럼: 둘레(원 위 좌표라 이음매 없음)·깊이를 따라 노이즈 두 겹으로 가장자리를 들쭉날쭉, 천천히 일렁임
+            // (매끈한 원·규칙적인 물결은 도형처럼 보였음)
+            vec3 np = vec3(cos(ang) * 1.6, sin(ang) * 1.6, dot(q, dir) / r0 * 0.6) + vec3(float(i) * 7.3, 0.0, uTime * 0.35);
+            float n = vnoise(np) * 0.65 + vnoise(np * 2.3 + 11.0) * 0.35;
+            float r = r0 * (0.8 + 0.42 * n);
+            // 경계를 넓게 녹여 흩어지듯(MSAA 알파 커버리지로 점점이 옅어짐)
+            float soft = r0 * 0.18 + fwidth(dd);
+            alpha = min(alpha, smoothstep(r - soft, r + soft, dd));
+            // 테두리는 구멍에서 멀어질수록 서서히 원래 색으로
+            rim = max(rim, 1.0 - smoothstep(r, r * 1.5, dd));
+          }
+          if (alpha < 0.01) discard;
+          if (!gl_FrontFacing) {
+            // 구멍 너머 안쪽 벽: 뒤집은 법선으로 같은 툰 명암, 조금 더 그늘지게
+            float db = dot(-normalize(vN), uL);
+            c = mix(db > uCut.x ? uLit : db > uCut.y ? uMid : uDark, uDark, 0.35);
+          } else c = mix(c, uLit, rim * 0.35); // 가장자리는 하얗게 피어오른 연기처럼
+        #endif
+        gl_FragColor = vec4(c, alpha);
         #include <colorspace_fragment>
       }
     `,
@@ -515,7 +580,8 @@ const WIND = new THREE.Vector3(1.6, 0, 0.7); // m/s
 
 // 뭉게구름: 아래층은 납작하게 누른 구를 같은 높이로 옆으로 늘어놓고, 위에만 작은 구 몇 개를 얹는다. 바닥은 일자로 자른다
 // 구는 매끈한 법선(인덱스 구) → 툰 명암 경계가 곡선을 따라 부드럽게 휜다
-function cloudGeometry(seed: number): THREE.BufferGeometry {
+// puffs: 구멍 판정용 덩어리(구름 자체 좌표, 세로로 눌린 구)
+function cloudGeometry(seed: number, puffs: Puff[]): THREE.BufferGeometry {
   let s = seed;
   const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
   const geos: THREE.BufferGeometry[] = [];
@@ -524,6 +590,7 @@ function cloudGeometry(seed: number): THREE.BufferGeometry {
     g.scale(1, sy, 1);
     g.translate(x, y, z);
     geos.push(g);
+    puffs.push({ c: new THREE.Vector3(x, y, z), r: rad, sy });
   };
   // 아래층: 가로로 길게 5~7개
   const nb = 5 + Math.floor(r() * 3);
@@ -548,7 +615,23 @@ function cloudGeometry(seed: number): THREE.BufferGeometry {
   return g;
 }
 
+interface Puff {
+  c: THREE.Vector3;
+  r: number;
+  sy: number;
+}
+
+interface Hole {
+  cloud: number; // list 번호
+  o: THREE.Vector3; // 구름 자체 좌표
+  d: THREE.Vector3;
+  r: number; // 다 열렸을 때 반지름(구름 자체 좌표)
+  t: number;
+  life: number;
+}
+
 interface Cloud {
+  v: number; // 무늬 번호
   mesh: THREE.InstancedMesh;
   i: number;
   pos: THREE.Vector3;
@@ -566,13 +649,18 @@ const RING_SPIN = 0.004; // rad/s, 지평선 구름이 빙 도는 속도
 export class Clouds {
   private list: Cloud[] = [];
   private meshes: THREE.InstancedMesh[] = [];
+  private mats: THREE.ShaderMaterial[] = [];
+  private puffs: Puff[][] = [[], []];
+  private holes: Hole[] = [];
 
   constructor(scene: THREE.Scene) {
     // 위 80%는 순백, 바닥 쪽만 얇게 파스텔 하늘색(빛은 거의 위에서 + 해 쪽 조금)
-    const mat = sunToon(0xffffff, 0xe3efff, 0x93c5fd, true, [-0.45, -0.72], new THREE.Vector3(0, 1, 0).addScaledVector(SUN_DIR, 0.35).normalize());
     const PER = RING + OVER;
     for (let v = 0; v < 2; v++) {
-      const m = toonInstanced(cloudGeometry(1234 + v * 777), mat, PER, { outline: false, cast: false, receive: false });
+      // 구멍 자리가 무늬(메시)마다 달라서 재질을 따로(같은 셰이더라 프로그램은 하나)
+      const mat = sunToon(0xffffff, 0xe3efff, 0x93c5fd, true, [-0.45, -0.72], new THREE.Vector3(0, 1, 0).addScaledVector(SUN_DIR, 0.35).normalize(), true);
+      this.mats.push(mat);
+      const m = toonInstanced(cloudGeometry(1234 + v * 777, this.puffs[v]), mat, PER, { outline: false, cast: false, receive: false });
       scene.add(m);
       this.meshes.push(m);
     }
@@ -582,7 +670,7 @@ export class Clouds {
       const rad = rand(90, 125);
       const t = (rad - 90) / 35;
       this.list.push({
-        mesh: this.meshes[k % 2], i: Math.floor(k / 2),
+        v: k % 2, mesh: this.meshes[k % 2], i: Math.floor(k / 2),
         pos: new THREE.Vector3(), ring: true,
         ang: ((k + rand(0.15, 0.85)) / n) * Math.PI * 2, rad,
         scale: 3.4 + t * 2 + rand(-0.3, 0.3),
@@ -594,7 +682,7 @@ export class Clouds {
     for (let k = 0; k < OVER * 2; k++) {
       const gx = (k % 2) - 0.5, gz = Math.floor(k / 2) - 0.5;
       this.list.push({
-        mesh: this.meshes[k % 2], i: RING + Math.floor(k / 2),
+        v: k % 2, mesh: this.meshes[k % 2], i: RING + Math.floor(k / 2),
         pos: new THREE.Vector3(gx * SPAN + rand(-6, 6) + gz * 18, rand(64, 78), gz * SPAN + rand(-6, 6)), ring: false,
         ang: 0, rad: 0,
         scale: rand(3.2, 4.2),
@@ -605,6 +693,7 @@ export class Clouds {
   }
 
   update(dt: number) {
+    for (const m of this.mats) m.uniforms.uTime.value += dt;
     for (const c of this.list) {
       if (c.ring) {
         c.ang += RING_SPIN * dt;
@@ -631,5 +720,76 @@ export class Clouds {
       c.mesh.setMatrixAt(c.i, _m);
     }
     for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
+    this.updateHoles(dt);
+  }
+
+  // 월드 점이 어느 구름 덩어리 안에 있나(구름 번호, 없으면 -1)
+  hitAt(p: THREE.Vector3): number {
+    for (let ci = 0; ci < this.list.length; ci++) {
+      const c = this.list[ci];
+      c.mesh.getMatrixAt(c.i, _m);
+      const sc = _s.setFromMatrixScale(_m).x;
+      if (sc < 0.3 || p.distanceTo(c.pos) > sc * 7) continue; // 오므라든 구름·먼 구름은 건너뜀
+      _lp.copy(p).applyMatrix4(_mi.copy(_m).invert());
+      for (const f of this.puffs[c.v]) {
+        const dx = _lp.x - f.c.x, dy = (_lp.y - f.c.y) / f.sy, dz = _lp.z - f.c.z;
+        if (dx * dx + dy * dy + dz * dz < f.r * f.r) return ci;
+      }
+    }
+    return -1;
+  }
+
+  // 구름 ci를 월드 점 p를 지나 dir 방향으로 반지름 radius(m) 원기둥으로 뚫는다. life초 뒤 오므라들며 메워짐
+  punch(ci: number, p: THREE.Vector3, dir: THREE.Vector3, radius: number, life: number) {
+    const c = this.list[ci];
+    c.mesh.getMatrixAt(c.i, _m);
+    const sc = _s.setFromMatrixScale(_m).x;
+    _mi.copy(_m).invert();
+    const same = this.holes.filter((h) => this.list[h.cloud].v === c.v);
+    let h = same.length >= HOLES ? same.reduce((a, b) => (a.t / a.life > b.t / b.life ? a : b)) : undefined;
+    if (!h) {
+      h = { cloud: ci, o: new THREE.Vector3(), d: new THREE.Vector3(), r: 0, t: 0, life };
+      this.holes.push(h);
+    }
+    h.cloud = ci;
+    h.o.copy(p).applyMatrix4(_mi);
+    h.d.copy(dir).transformDirection(_mi);
+    h.r = radius / sc;
+    h.t = 0;
+    h.life = life;
+  }
+
+  private updateHoles(dt: number) {
+    for (const m of this.mats) for (const v of m.uniforms.uHoleD.value as THREE.Vector4[]) v.w = -1;
+    const used = [0, 0];
+    for (let k = this.holes.length - 1; k >= 0; k--) {
+      const h = this.holes[k];
+      h.t += dt;
+      if (h.t >= h.life) {
+        this.holes.splice(k, 1);
+        continue;
+      }
+      // 뻥: 순식간에 조금 넘치게 열림 → 버팀 → 끝에서 뿅 오므라듦
+      const t = h.t, close = 0.35;
+      let r = t < 0.06 ? (t / 0.06) * 1.12 : t < 0.18 ? 1.12 - ((t - 0.06) / 0.12) * 0.12 : 1;
+      const left = h.life - t;
+      if (left < close) {
+        const k2 = left / close;
+        r *= k2 * k2 * (3 - 2 * k2);
+      }
+      const c = this.list[h.cloud];
+      const slot = used[c.v]++;
+      if (slot >= HOLES) continue;
+      const u = this.mats[c.v].uniforms;
+      (u.uHoleO.value as THREE.Vector4[])[slot].set(h.o.x, h.o.y, h.o.z, h.r * r);
+      (u.uHoleD.value as THREE.Vector4[])[slot].set(h.d.x, h.d.y, h.d.z, c.i);
+    }
+  }
+
+  clearHoles() {
+    this.holes.length = 0;
+    this.updateHoles(0);
   }
 }
+const _lp = new THREE.Vector3();
+const _mi = new THREE.Matrix4();
