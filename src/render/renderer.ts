@@ -7,11 +7,8 @@ import { SUN_DIR } from '../world/sun';
 import { PostFX } from './post';
 
 const MAX_PIXEL_RATIO = 1.5;
-const MIN_PIXEL_RATIO = 0.75;
-// 화면 배율 그대로(최대 1.5) 시작한다. 1배로 시작하면 60Hz 화면에선 70fps를 못 넘어 끝내 안 올라가
-// 노트북(배율 125~150%)에서 계속 흐릿했다(Iris Xe에서 60fps는 지켜짐). 느리면 아래 자동 조절이 내린다
-const STEP_DOWN = 0.25; // 느릴 때는 한 번에 크게 내려 버벅이는 시간을 줄인다(내릴 때마다 버퍼를 다시 만들어 멈칫한다)
-const STEP_UP = 0.1;
+// 해상도는 화면 배율 그대로(최대 1.5) 고정. 프레임 따라 자동으로 바꾸지 않는다(사용자 결정:
+// 바뀔 때 갑자기 흐려지고 멈칫함. Iris Xe에서도 60fps 유지). 해상도 배율은 나중에 설정 창에서 고르게 할 것
 
 export class Graphics {
   readonly renderer: THREE.WebGLRenderer;
@@ -24,9 +21,6 @@ export class Graphics {
   readonly post = new PostFX();
   readonly baseFov = 78;
   private pixelRatio: number;
-  private slowTime = 0;
-  private fastTime = 0;
-  private avgFrame = 1 / 60;
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
@@ -119,33 +113,9 @@ export class Graphics {
     this.camera.updateProjectionMatrix();
     this.handCamera.aspect = w / h;
     this.handCamera.updateProjectionMatrix();
+    this.pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO); // 다른 모니터로 옮겼을 때
     this.renderer.setPixelRatio(this.pixelRatio);
     this.composer.setSize(w, h);
-  }
-
-  // 프레임이 떨어지면 렌더 해상도를 낮추고, 여유가 생기면 다시 올린다
-  private adaptResolution(realDt: number) {
-    this.avgFrame += (realDt - this.avgFrame) * 0.05;
-    if (this.avgFrame > 1 / 52) {
-      this.slowTime += realDt;
-      this.fastTime = 0;
-    } else if (this.avgFrame < 1 / 70) {
-      this.fastTime += realDt;
-      this.slowTime = 0;
-    } else {
-      this.slowTime = 0;
-      this.fastTime = 0;
-    }
-    const cap = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO);
-    if (this.slowTime > 1.5 && this.pixelRatio > MIN_PIXEL_RATIO) {
-      this.pixelRatio = Math.max(MIN_PIXEL_RATIO, this.pixelRatio - STEP_DOWN);
-      this.slowTime = 0;
-      this.resize();
-    } else if (this.fastTime > 4 && this.pixelRatio < cap) {
-      this.pixelRatio = Math.min(cap, this.pixelRatio + STEP_UP);
-      this.fastTime = 0;
-      this.resize();
-    }
   }
 
   // 셰이더 예열: 처음 등장하는 순간(첫 싸대기·첫 벽꿍 등) 컴파일되며 멈칫하지 않게 시작할 때 전부 미리 컴파일한다.
@@ -183,7 +153,6 @@ export class Graphics {
   }
 
   render(realDt: number) {
-    this.adaptResolution(realDt);
     this.post.update(realDt, this.camera.aspect);
     this.composer.render(realDt);
   }
