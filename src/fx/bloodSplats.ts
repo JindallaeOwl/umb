@@ -8,6 +8,7 @@ import { tuning } from '../debug/tuning';
 
 const MAX = 160;
 const LIFE = 40; // 이만큼 지나면 오므라들어 사라진다(초)
+export const BLOOD_LIFE = LIFE;
 
 const vert = /* glsl */ `
   attribute vec4 aSplat; // x: 태어난 시간, y: 씨앗, z: 쏠림(0~1), w: 0
@@ -20,37 +21,29 @@ const vert = /* glsl */ `
   }
 `;
 
-const frag = /* glsl */ `
-  uniform float uTime;
-  uniform float uGrow;
-  uniform vec3 uColor;
-  uniform vec3 uRim;
-  uniform vec3 uDry;
-  uniform float uRimW;
-  varying vec2 vUv;
-  varying vec4 vSplat;
-
-  float SEED;
+// 핏자국 모양(거리 함수). 바닥 핏자국과 벽 핏자국(walls.ts)이 같이 쓴다. 쓰는 쪽에서 uGrow를 선언하고 BL_SEED를 정한 뒤 bl_shape를 부른다
+export const BLOOD_GLSL = /* glsl */ `
+  float BL_SEED;
   // 씨앗은 정수로 반올림해서 쓴다: 보간된 값은 화면 점마다 아주 미세하게 달라서 그대로 쓰면 모양이 지지직 흔들린다
-  float h(float n) { return fract(sin(n * 12.9898 + SEED * 78.233) * 43758.5453); }
-  float smin(float a, float b, float k) {
+  float bl_h(float n) { return fract(sin(n * 12.9898 + BL_SEED * 78.233) * 43758.5453); }
+  float bl_smin(float a, float b, float k) {
     float r = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
     return mix(b, a, r) - k * r * (1.0 - r);
   }
-  float taper(vec2 p, vec2 d, float len, float ra, float rb) {
+  float bl_taper(vec2 p, vec2 d, float len, float ra, float rb) {
     float t = clamp(dot(p, d) / max(len, 1e-4), 0.0, 1.0);
     return length(p - d * len * t) - mix(ra, rb, t);
   }
-  float easeOutBack(float x) { float c = 1.6; x -= 1.0; return 1.0 + (c + 1.0) * x * x * x + c * x * x; }
-  float easeOut(float x) { x = clamp(x, 0.0, 1.0); return 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x); }
+  float bl_easeOutBack(float x) { float c = 1.6; x -= 1.0; return 1.0 + (c + 1.0) * x * x * x + c * x * x; }
+  float bl_easeOut(float x) { x = clamp(x, 0.0, 1.0); return 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x); }
 
   // 자국 모양(거리, 안쪽이 음수). 종류는 씨앗마다: 동그란 웅덩이 / 튄 자국 / 날아가던 쪽으로 길게 끌린 자국
   // x: 덩어리·가시(테두리 있음), y: 둘레 작은 방울(테두리 없이 채움. 작아서 테두리를 두르면 검붉은 점만 남는다)
-  vec2 shape(vec2 p, float age, float bias) {
+  vec2 bl_shape(vec2 p, float age, float bias) {
     float g = clamp(age / uGrow, 0.0, 1.0);
-    float body = easeOutBack(g) * (1.0 + 0.15 * easeOut(age / 2.0)); // 퍼진 뒤에도 천천히 조금 더 번진다
-    float spikeG = easeOut((age - uGrow * 0.1) / (uGrow * 0.9));
-    float kind = h(0.5);
+    float body = bl_easeOutBack(g) * (1.0 + 0.15 * bl_easeOut(age / 2.0)); // 퍼진 뒤에도 천천히 조금 더 번진다
+    float spikeG = bl_easeOut((age - uGrow * 0.1) / (uGrow * 0.9));
+    float kind = bl_h(0.5);
     float spiky = kind < 0.35 ? 0.15 : kind < 0.75 ? 0.75 : 0.45; // 가시 많은 정도
     float drag = kind >= 0.75 ? 1.0 : 0.35; // 끌린 정도
 
@@ -60,50 +53,63 @@ const frag = /* glsl */ `
     q.x = (q.x - 0.12 * bias * drag) / st;
     q.y *= 1.0 + bias * drag * 0.15;
     float a = atan(q.y, q.x);
-    float r0 = (0.3 + 0.08 * h(1.5)) * body * (1.0 + 0.1 * sin(3.0 * a + h(1.0) * 6.28) + 0.06 * sin(5.0 * a + h(2.0) * 6.28) + 0.03 * sin(9.0 * a + h(2.5) * 6.28));
+    float r0 = (0.3 + 0.08 * bl_h(1.5)) * body * (1.0 + 0.1 * sin(3.0 * a + bl_h(1.0) * 6.28) + 0.06 * sin(5.0 * a + bl_h(2.0) * 6.28) + 0.03 * sin(9.0 * a + bl_h(2.5) * 6.28));
     float d = length(q) - r0;
     // 옆에 붙은 작은 혹(웅덩이가 한 덩어리가 아니게)
     for (int i = 0; i < 3; i++) {
       float fi = float(i);
-      float an = h(fi + 200.0) * 6.2832;
-      vec2 c = vec2(cos(an), sin(an)) * r0 * (0.75 + 0.3 * h(fi + 210.0));
-      d = smin(d, length(q - c) - r0 * (0.35 + 0.25 * h(fi + 220.0)), 0.08);
+      float an = bl_h(fi + 200.0) * 6.2832;
+      vec2 c = vec2(cos(an), sin(an)) * r0 * (0.75 + 0.3 * bl_h(fi + 210.0));
+      d = bl_smin(d, length(q - c) - r0 * (0.35 + 0.25 * bl_h(fi + 220.0)), 0.08);
     }
 
     // 가시: 날아가던 쪽으로 길게. 끝은 동그란 방울, 굵기·길이 제각각
     for (int i = 0; i < 8; i++) {
       float fi = float(i);
-      if (h(fi + 7.0) > spiky) continue;
-      float an = (fi + h(fi + 3.0) * 0.9) / 8.0 * 6.2832;
+      if (bl_h(fi + 7.0) > spiky) continue;
+      float an = (fi + bl_h(fi + 3.0) * 0.9) / 8.0 * 6.2832;
       vec2 dir = vec2(cos(an), sin(an));
       float fwd = max(dir.x, 0.0), back = max(-dir.x, 0.0);
-      float len = (0.28 + 0.45 * h(fi + 20.0)) * (1.0 + bias * fwd * 0.8 - bias * back * 0.5) * spikeG;
-      float w = (0.045 + 0.055 * h(fi + 40.0)) * body;
-      float sd = taper(p, dir, len, w * 1.2, w * 0.4);
-      float bulb = length(p - dir * len) - w * (0.9 + 0.6 * h(fi + 60.0)) * spikeG;
-      d = smin(d, smin(sd, bulb, 0.03), 0.09);
+      float len = (0.28 + 0.45 * bl_h(fi + 20.0)) * (1.0 + bias * fwd * 0.8 - bias * back * 0.5) * spikeG;
+      float w = (0.045 + 0.055 * bl_h(fi + 40.0)) * body;
+      float sd = bl_taper(p, dir, len, w * 1.2, w * 0.4);
+      float bulb = length(p - dir * len) - w * (0.9 + 0.6 * bl_h(fi + 60.0)) * spikeG;
+      d = bl_smin(d, bl_smin(sd, bulb, 0.03), 0.09);
     }
     // 둘레로 튄 방울: 가시가 다 뻗을 즈음 툭. 날아가던 쪽에 더 많이
     float dd = 1e3;
-    float dg = easeOutBack(clamp((age - uGrow * 0.5) / (uGrow * 0.6), 0.0, 1.0));
+    float dg = bl_easeOutBack(clamp((age - uGrow * 0.5) / (uGrow * 0.6), 0.0, 1.0));
     for (int i = 0; i < 8; i++) {
       float fi = float(i);
-      if (h(fi + 90.0) > 0.35 + spiky * 0.6) continue;
-      float an = (h(fi + 80.0) - 0.5) * 6.2832 * (1.0 - 0.5 * bias);
+      if (bl_h(fi + 90.0) > 0.35 + spiky * 0.6) continue;
+      float an = (bl_h(fi + 80.0) - 0.5) * 6.2832 * (1.0 - 0.5 * bias);
       vec2 dir = vec2(cos(an), sin(an));
-      float dist = (0.55 + 0.38 * h(fi + 100.0)) * (1.0 + bias * max(dir.x, 0.0) * 0.4);
-      float rr = (0.02 + 0.045 * h(fi + 120.0)) * dg;
+      float dist = (0.55 + 0.38 * bl_h(fi + 100.0)) * (1.0 + bias * max(dir.x, 0.0) * 0.4);
+      float rr = (0.02 + 0.045 * bl_h(fi + 120.0)) * dg;
       dd = min(dd, length(p - dir * dist) - rr);
     }
     return vec2(d, dd);
   }
 
+`;
+
+const frag = /* glsl */ `
+  uniform float uGrow;
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform vec3 uRim;
+  uniform vec3 uDry;
+  uniform float uRimW;
+  varying vec2 vUv;
+  varying vec4 vSplat;
+
+  ${BLOOD_GLSL}
   void main() {
-    SEED = floor(vSplat.y + 0.5);
+    BL_SEED = floor(vSplat.y + 0.5);
     float age = uTime - vSplat.x;
     float fade = 1.0 - clamp((age - ${LIFE.toFixed(1)}) / 0.6, 0.0, 1.0);
     vec2 p = vUv / max(fade, 0.001);
-    vec2 sh = shape(p, age, vSplat.z);
+    vec2 sh = bl_shape(p, age, vSplat.z);
     float d = sh.x;
 
     // 가장자리 매끈하게 하는 폭. 비스듬히 멀리서 보면 폭이 사각형 전체만큼 커져 빈 곳까지 옅게 칠해진다(종이 조각처럼 보임) → 상한

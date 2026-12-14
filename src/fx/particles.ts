@@ -161,6 +161,8 @@ class Group {
     scene: THREE.Scene,
     readonly def: KindDef,
     private onLand?: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void,
+    /** 매 스텝 위치 검사: true를 돌려주면 그 자리에서 사라진다(핏방울이 벽에 묻을 때) */
+    private onMove?: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => boolean,
   ) {
     const n = def.max;
     const mat = def.smoke ? smokeMaterial(def.color) : def.drop ? dropMat(def.color, def.drop.emissive) : toonMat(def.color);
@@ -324,6 +326,16 @@ class Group {
       this.pos[k] += this.vel[k] * dt;
       this.pos[k + 1] += this.vel[k + 1] * dt;
       this.pos[k + 2] += this.vel[k + 2] * dt;
+      if (this.onMove) {
+        this.p.set(this.pos[k], this.pos[k + 1], this.pos[k + 2]);
+        this.dv.set(this.vel[k], this.vel[k + 1], this.vel[k + 2]);
+        if (this.onMove(this.p, this.dv, this.size[i])) {
+          this.life[i] = 0;
+          this.m.makeScale(0, 0, 0);
+          this.mesh.setMatrixAt(i, this.m);
+          continue;
+        }
+      }
       // 연기는 몸통이 바닥에 반쯤 파묻히지 않게 조금 띄운다
       const floor = this.dis ? 0.15 * this.size[i] : d.floorR ? d.floorR * this.size[i] * 0.75 : 0.02;
       if (this.pos[k + 1] < floor && this.vel[k + 1] < 0) {
@@ -458,11 +470,15 @@ export class Particles {
   private v = new THREE.Vector3();
   private trailOpts: SpawnOpts = { pop: 0.12, drag: 5, low: true };
 
-  constructor(scene: THREE.Scene, onBloodLand: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void) {
+  constructor(
+    scene: THREE.Scene,
+    onBloodLand: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void,
+    onBloodMove?: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => boolean,
+  ) {
     this.groups = {
       tooth: new Group(scene, DEFS.tooth),
       spit: new Group(scene, DEFS.spit),
-      blood: new Group(scene, DEFS.blood, onBloodLand),
+      blood: new Group(scene, DEFS.blood, onBloodLand, onBloodMove),
       smoke: new Group(scene, DEFS.smoke),
       chip: new Group(scene, DEFS.chip),
       star: new Group(scene, DEFS.star),

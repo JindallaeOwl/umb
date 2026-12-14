@@ -29,6 +29,8 @@ import { createPanel, type Stats } from './debug/panel';
 
 const _n = new THREE.Vector3();
 const _pt = new THREE.Vector3();
+const _bp = new THREE.Vector3();
+const _bn = new THREE.Vector3();
 const _clipLo = new THREE.Vector3();
 const _clipHi = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
@@ -98,9 +100,30 @@ export class Game {
     this.decals = new Decals(scene);
     this.blood = new BloodSplats(scene);
     // 핏방울이 바닥에 떨어지면 하나하나 자국으로 퍼진다(큰 방울일수록 크게)
-    this.particles = new Particles(scene, (p, v, size) => {
-      if (tuning.fx.decals) this.blood.splat(p, (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3), v);
-    });
+    const dropSize = (size: number) => (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3);
+    this.particles = new Particles(
+      scene,
+      (p, v, size) => {
+        if (tuning.fx.decals) this.blood.splat(p, dropSize(size), v);
+      },
+      // 방 벽 안쪽 면을 지나가려는 핏방울은 벽에 묻는다(구멍이 난 자리면 그대로 지나감)
+      (p, v, size) => {
+        if (!tuning.fx.decals || p.y > WALL_H || p.y < 0.03) return false;
+        const H = ARENA_HALF;
+        const ax = Math.abs(p.x) >= H && Math.abs(p.x) < H + 0.4 && p.x * v.x > 0 && Math.abs(p.z) < H;
+        const az = Math.abs(p.z) >= H && Math.abs(p.z) < H + 0.4 && p.z * v.z > 0 && Math.abs(p.x) < H;
+        if (!ax && !az) return false;
+        _bp.copy(p);
+        if (ax) {
+          _bp.x = Math.sign(p.x) * H;
+          _bn.set(-Math.sign(p.x), 0, 0);
+        } else {
+          _bp.z = Math.sign(p.z) * H;
+          _bn.set(0, 0, -Math.sign(p.z));
+        }
+        return this.walls.bloodSplat(_bp, _bn, dropSize(size) * 1.2 * tuning.fx.bloodSize, v);
+      },
+    );
     this.smokeFx = new SmokeFx(this.particles, this.loop);
     this.smokeFx.onPunch = (p) => this.sfx.airPop(p);
     this.walls.onTrail = (p) => this.particles.trailPuff(p, 1.3);
@@ -381,6 +404,14 @@ export class Game {
       const W = tuning.walls;
 
       if (other.kind === 'wall') {
+        // 세게 처박히면 그 자리에 피가 철퍽(뚫고 나가면 깨진 조각에 묻은 채 같이 날아간다)
+        const F = tuning.fx;
+        if (F.decals && F.wallBlood > 0 && s > F.bloodFrom) {
+          const k = (s - F.bloodFrom) / Math.max(0.01, 1 - F.bloodFrom);
+          this.walls.bloodSplat(_pt, _n, (1.5 + 0.8 * k) * d.k * F.wallBlood * F.bloodSize, v, other.id); // 파인 자국(지름 ~1m)보다 크게 퍼져야 보인다
+          // 튄 방울 몇 개가 방 쪽으로 떨어진다
+          this.particles.burst('blood', _pt, _n, Math.round((3 + k * 8) * F.bloodAmount), [1.5, 3 + k * 3], 0.7, [0.5, 1.0], [0.7, 1.4]);
+        }
         // 3단계: 세면 뚫고 나간다
         if (s >= W.breakFrom) {
           // 날아온 몸이 지나갈 자리(벽면 기준 반폭)는 꼭 비운다
