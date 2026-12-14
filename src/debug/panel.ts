@@ -45,7 +45,6 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   fx.add(f, 'bloodSize', 0.3, 3, 0.05);
   fx.add(f, 'bloodGrow', 0.03, 0.6, 0.01);
   fx.add(f, 'bloodRim', 0, 0.1, 0.005);
-  fx.add(f, 'wallBlood', 0, 3, 0.05);
   fx.add(f, 'quickHitstop');
   fx.add(f, 'chargeHitstopMul', 0.5, 3, 0.05);
   fx.add(f, 'hitstopMin', 0, 0.1, 0.005);

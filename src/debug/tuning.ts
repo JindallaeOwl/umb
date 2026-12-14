@@ -228,7 +228,6 @@ export const tuning = {
     bloodSize: 1, // 바닥 핏자국 크기 배율
     bloodGrow: 0.22, // 핏자국이 퍼지는 시간(초)
     bloodRim: 0.03, // 핏자국 진한 테두리 굵기 (0이면 테두리 없음)
-    wallBlood: 1, // 벽꿍 때 벽에 철퍽 튀는 핏자국 크기 배율 (0이면 안 남김). 세기가 bloodFrom을 넘을 때만
     speedLines: true,
     sound: true,
     volume: 0.8,

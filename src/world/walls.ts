@@ -4,7 +4,6 @@ import { toonVertexMat, regOutline } from '../render/toon';
 import { rand } from '../core/pool';
 import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
-import { BLOOD_GLSL, BLOOD_LIFE } from '../fx/bloodSplats';
 
 // 부서지는 벽: 방 벽 4면을 불규칙한 다각형 조각(보로노이)으로 미리 쪼개 둔다(실시간으로 쪼개지 않음).
 // - 세게 꽂히면 맞은 자리 둘레를 들쭉날쭉한 반경으로 깨뜨려 매번 모양이 다른 구멍이 난다
@@ -27,10 +26,6 @@ const RETURN_STAGGER = 0.05;
 const POP_DUR = 0.22;
 const TEX_W = 128; // 데이터 텍스처 폭(텍셀). 조각 하나에 2텍셀(위치+크기, 회전)
 const MAX_GROUPS = 24;
-// 벽 핏자국: 벽 셰이더 안에서 조각 제자리 좌표(벽을 따라가는 u, 높이 y)로 직접 칠한다(드로우콜 0).
-// 그래서 조각이 깨지면 자국이 그 조각에 붙은 채 같이 날아가고, 조각 경계에서 정확히 잘린다.
-// 조각이 돌아오기 시작하면 깨끗해진다(조각마다 '닦인 시각'을 텍스처에 두고 그보다 먼저 생긴 자국은 안 그림)
-const BLOOD_MAX = 16;
 const OCCUPY_GROUPS = groups(0xffff, G.PLAYER | G.DUMMY | G.RAGDOLL);
 const DEBRIS_OWNER: Owner = { kind: 'debris' };
 // 막 무너지기 시작한 조각: 벽에서 다 빠져나올 때까지 붙어 있는 벽 조각과는 부딪히지 않는다(이웃 사이에 쐐기처럼 끼지 않게).
@@ -206,24 +201,6 @@ export class Walls {
   readonly cells: Cell[] = [];
   private byWall: Cell[][] = [[], [], [], []];
   private tangents: THREE.Vector3[] = [];
-  private bases: THREE.Vector3[] = [];
-  private normals: THREE.Vector3[] = []; // 방 안쪽
-  private faceZ: THREE.Vector3[] = []; // 조각 로컬 +z(앞면)의 월드 방향
-  private clean: Float32Array;
-  private cleanTex: THREE.DataTexture;
-  private bloodA = Array.from({ length: BLOOD_MAX }, () => new THREE.Vector4(0, 0, 0, 0)); // 벽 번호, 면(±1), u, y
-  private bloodB = Array.from({ length: BLOOD_MAX }, () => new THREE.Vector4(0, -1e6, 0, 0)); // 반폭(m), 생긴 시각, 씨앗+쏠림, 돌림
-  private bloodNext = 0;
-  private bloodUniforms = {
-    uBloodA: { value: this.bloodA },
-    uBloodB: { value: this.bloodB },
-    uBloodTime: { value: 0 },
-    uGrow: { value: 0.16 },
-    uRimW: { value: 0.03 },
-    uBloodColor: { value: new THREE.Color(0xc41f2a) },
-    uBloodRim: { value: new THREE.Color(0x7e0d15) },
-    uBloodDry: { value: new THREE.Color(0xa01a22) },
-  };
   private groupsPool: Group[] = [];
   private now = 0;
   private data: Float32Array;
@@ -256,7 +233,6 @@ export class Walls {
     const nrm: number[] = [];
     const col: number[] = [];
     const cid: number[] = [];
-    const face: number[] = [];
     const oPos: number[] = [];
     const oNrm: number[] = [];
     const oCid: number[] = [];
@@ -267,10 +243,7 @@ export class Walls {
 
     defs.forEach(([base, normal, tangent], wall) => {
       this.tangents.push(tangent);
-      this.bases.push(base);
-      this.normals.push(normal);
       const normal0 = new THREE.Vector3().crossVectors(tangent, UP); // 조각 로컬 z(벽 두께 방향)
-      this.faceZ.push(normal0);
       const quat = new THREE.Quaternion().setFromRotationMatrix(_m.makeBasis(tangent, UP, normal0));
       const span = half * 2;
       const bandPolys = voronoi(-half, half, 0, BAND_H, Math.round(span / BAND_CELL), 1, 0.7, L_FLOOR, L_BAND, R);
@@ -336,8 +309,6 @@ export class Walls {
               col.push(c.r, c.g, c.b);
               cid.push(id);
             }
-            // 핏자국용 벽면 좌표: 앞뒤 면만(옆면은 면 번호 0 → 안 칠함)
-            for (const v of [a, b, d]) face.push(cu + v[0], cy + v[1], wall, nn[2]);
           };
           for (let k = 1; k < n - 1; k++) {
             tri([local[0][0], local[0][1], T2], [local[k][0], local[k][1], T2], [local[k + 1][0], local[k + 1][1], T2], [0, 0, 1], world(0, T2), world(k, T2), world(k + 1, T2));
@@ -488,12 +459,6 @@ export class Walls {
     this.tex.generateMipmaps = false;
     for (const c of this.cells) this.write(c, c.rest, c.quat, 1, false);
     this.tex.needsUpdate = true;
-    const crows = Math.ceil(this.cells.length / TEX_W);
-    this.clean = new Float32Array(TEX_W * crows).fill(-1e6);
-    this.cleanTex = new THREE.DataTexture(this.clean, TEX_W, crows, THREE.RedFormat, THREE.FloatType);
-    this.cleanTex.minFilter = this.cleanTex.magFilter = THREE.NearestFilter;
-    this.cleanTex.generateMipmaps = false;
-    this.cleanTex.needsUpdate = true;
     this.cost = new Int32Array(this.cells.length);
     for (let i = 0; i < MAX_GROUPS; i++)
       this.groupsPool.push({ active: false, cells: [], brokenAt: 0, returning: -1, center: new THREE.Vector3(), normal: new THREE.Vector3(), push: -1, power: 0 });
@@ -519,31 +484,14 @@ export class Walls {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setAttribute('cell', new THREE.Float32BufferAttribute(cid, 1));
     geo.setAttribute('restPos', new THREE.Float32BufferAttribute(rpos, 3));
-    geo.setAttribute('bloodFace', new THREE.Float32BufferAttribute(face, 4));
     const mat = toonVertexMat().clone();
-    const cleanTex = this.cleanTex;
-    const bu = this.bloodUniforms;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.cellTex = { value: tex };
-      sh.uniforms.cleanTex = { value: cleanTex };
-      Object.assign(sh.uniforms, bu);
       sh.vertexShader = sh.vertexShader
-        .replace(
-          '#include <common>',
-          '#include <common>\n' +
-            glsl +
-            '\nattribute vec3 restPos;\nattribute vec4 bloodFace;\nuniform highp sampler2D cleanTex;\nvarying vec4 vBloodFace;\nflat out float vBloodClean;',
-        )
-        .replace(
-          '#include <beginnormal_vertex>',
-          `fetchCell();\nvec3 objectNormal = qrot(cellQ, normal);\nvBloodFace = bloodFace;\nint ci = int(cell + 0.5);\nvBloodClean = texelFetch(cleanTex, ivec2(ci % ${TEX_W}, ci / ${TEX_W}), 0).r;`,
-        )
+        .replace('#include <common>', '#include <common>\n' + glsl + '\nattribute vec3 restPos;')
+        .replace('#include <beginnormal_vertex>', 'fetchCell();\nvec3 objectNormal = qrot(cellQ, normal);')
         // 제자리에 붙어 있으면(크기 -1) 미리 계산한 월드 좌표 그대로 → 이웃과 틈이 생기지 않는다
         .replace('#include <begin_vertex>', 'vec3 transformed = cellP.w == -1.0 ? restPos : qrot(cellQ, position * abs(cellP.w)) + cellP.xyz;');
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\n' + WALL_BLOOD_DECL + BLOOD_GLSL)
-        .replace('#include <color_fragment>', '#include <color_fragment>\n' + WALL_BLOOD_PAINT)
-        .replace('#include <opaque_fragment>', 'outgoingLight = mix(outgoingLight, bloodCol, bloodA);\n#include <opaque_fragment>');
     };
     mat.customProgramCacheKey = () => 'wallcells';
     // 그림자: 떨어져 나간 조각만 드리운다(붙어 있는 벽은 예전처럼 그림자 없음)
@@ -820,7 +768,6 @@ export class Walls {
 
   // 제자리에 붙인다. pop: '뿅' 튀기기
   private settle(c: Cell, pop: boolean) {
-    if (c.state !== 'intact') this.wipe(c);
     c.state = 'intact';
     c.group = null;
     c.pop = pop ? 0 : -1;
@@ -843,9 +790,6 @@ export class Walls {
 
   step(dt: number) {
     this.now += dt;
-    this.bloodUniforms.uBloodTime.value = this.now;
-    this.bloodUniforms.uGrow.value = tuning.fx.bloodGrow;
-    this.bloodUniforms.uRimW.value = tuning.fx.bloodRim;
     const S = tuning.smoke;
     for (const c of this.cells) {
       if (c.state === 'doomed') {
@@ -903,7 +847,6 @@ export class Walls {
         // 돌아오는 도중에 맞으면 날아오던 자리에서 다시 깨진다(smash)
         g.cells.forEach((c, i) => {
           this.solidify(c);
-          this.wipe(c);
           c.state = 'return';
           c.fromP.copy(c.currP);
           c.fromQ.copy(c.currQ);
@@ -965,75 +908,7 @@ export class Walls {
     }
   }
 
-  // 조각이 닦임: 이 시각 전에 생긴 핏자국은 이 조각에 안 그린다
-  // 가운데가 이 조각 위에 있던 자국은 통째로 오므라들며 사라진다(옆 조각에 반쪽만 남으면 조각 경계에서 일자로 잘려 보임)
-  private wipe(c: Cell) {
-    this.clean[c.id] = this.now;
-    this.cleanTex.needsUpdate = true;
-    for (let i = 0; i < BLOOD_MAX; i++) {
-      const a = this.bloodA[i];
-      const b = this.bloodB[i];
-      if (b.x <= 0 || a.x !== c.wall || b.y > this.now) continue;
-      if (Math.hypot(a.z - c.cu, a.w - c.cy) < c.rad + 0.1) b.y = Math.min(b.y, this.now - BLOOD_LIFE);
-    }
-  }
-
-  /**
-   * 벽에 핏자국. point = 벽면 위의 점(월드), faceNormal = 자국이 보일 쪽, halfSize = 다 퍼졌을 때 반폭(m),
-   * vel = 날아오던 속도(벽면 따라가는 성분 쪽으로 가시가 쏠림), cell = 맞은 조각(모르면 위치로 찾음).
-   * 그 자리에 붙어 있는 조각이 없으면(구멍) false
-   */
-  bloodSplat(point: THREE.Vector3, faceNormal: THREE.Vector3, halfSize: number, vel?: THREE.Vector3, cell?: number): boolean {
-    let w = -1;
-    if (cell !== undefined) w = this.cells[cell].wall;
-    else {
-      let best = 0.35;
-      for (let i = 0; i < 4; i++) {
-        const dist = Math.abs(Math.abs(_v.subVectors(point, this.bases[i]).dot(this.normals[i])) - WALL_T / 2);
-        if (dist < best) {
-          best = dist;
-          w = i;
-        }
-      }
-      if (w < 0) return false;
-      // 그 자리에 벽 조각이 붙어 있나(구멍이면 그냥 지나간다)
-      _v.copy(point).addScaledVector(faceNormal, -0.1);
-      let hit = false;
-      this.phys.world.intersectionsWithPoint(_v, (col) => {
-        const o = this.phys.ownerOf(col.handle);
-        if (o?.kind === 'wall' && this.intact(o.id)) hit = true;
-        return !hit;
-      });
-      if (!hit) return false;
-    }
-    const t = this.tangents[w];
-    _v.subVectors(point, this.bases[w]);
-    const u = _v.dot(t);
-    const side = Math.sign(this.faceZ[w].dot(faceNormal)) || 1;
-    let ang = rand(0, Math.PI * 2);
-    let bias = 0;
-    if (vel) {
-      const vu = vel.dot(t) * side; // 뒷면은 좌우가 뒤집혀 보인다
-      const vy = vel.y;
-      const hs = Math.hypot(vu, vy);
-      if (hs > 0.3) {
-        ang = Math.atan2(vy, vu);
-        bias = Math.min(1, hs / 5);
-      }
-    }
-    const i = this.bloodNext;
-    this.bloodNext = (i + 1) % BLOOD_MAX;
-    this.bloodA[i].set(w, side, u, point.y);
-    this.bloodB[i].set(halfSize, this.now, Math.floor(rand(0, 1000)) + bias * 0.4, ang);
-    return true;
-  }
-
-  clearBlood() {
-    for (const b of this.bloodB) b.set(0, -1e6, 0, 0);
-  }
-
   reset() {
-    this.clearBlood();
     for (const g of this.groupsPool) {
       g.active = false;
       g.cells.length = 0;
@@ -1041,56 +916,3 @@ export class Walls {
     for (const c of this.cells) if (c.state !== 'intact' || c.pop >= 0) this.settle(c, false);
   }
 }
-
-const WALL_BLOOD_DECL = /* glsl */ `
-  uniform vec4 uBloodA[${BLOOD_MAX}];
-  uniform vec4 uBloodB[${BLOOD_MAX}];
-  uniform float uBloodTime;
-  uniform float uGrow;
-  uniform float uRimW;
-  uniform vec3 uBloodColor;
-  uniform vec3 uBloodRim;
-  uniform vec3 uBloodDry;
-  varying vec4 vBloodFace;
-  flat in float vBloodClean;
-  vec3 bloodCol;
-  float bloodA = 0.0;
-`;
-
-// 겹친 자국은 거리 함수를 합쳐(min) 한 웅덩이로 이어지게: 진한 테두리 → 그 안쪽 색.
-// 색은 조명 뒤에 덮는다(바닥 핏자국처럼 명암 없이. 벽 그늘에서 검게 죽지 않게)
-const WALL_BLOOD_PAINT = /* glsl */ `
-  {
-    float dRim = 1e3;
-    float dIn = 1e3;
-    float bAge = 1e3;
-    for (int i = 0; i < ${BLOOD_MAX}; i++) {
-      vec4 A = uBloodA[i];
-      vec4 B = uBloodB[i];
-      if (B.x <= 0.0 || B.y < vBloodClean) continue;
-      if (abs(A.x - vBloodFace.z) > 0.5 || A.y * vBloodFace.w < 0.5) continue;
-      vec2 q = vBloodFace.xy - A.zw;
-      if (dot(q, q) > 2.0 * B.x * B.x) continue;
-      float age = uBloodTime - B.y;
-      float fade = 1.0 - clamp((age - ${BLOOD_LIFE.toFixed(1)}) / 0.6, 0.0, 1.0);
-      if (fade <= 0.0) continue;
-      float c = cos(B.w), s = sin(B.w);
-      float m = B.x * fade;
-      vec2 p = vec2(c * q.x + s * q.y, -s * q.x + c * q.y) / max(m, 1e-4);
-      BL_SEED = floor(B.z);
-      vec2 sh = bl_shape(p, age, fract(B.z) / 0.4);
-      dRim = min(dRim, sh.x * m);
-      dIn = min(dIn, min((sh.x + uRimW) * m, sh.y * m));
-      bAge = min(bAge, age);
-    }
-    // 폭이 0이면 smoothstep 결과가 정해져 있지 않다(자국 없는 곳이 통째로 칠해짐) → 최소 폭
-    float fw = clamp(fwidth(dRim), 1e-4, 0.02);
-    float fw2 = clamp(fwidth(dIn), 1e-4, 0.02);
-    if (dRim < 1e2) {
-      float aRim = 1.0 - smoothstep(-fw, fw, dRim);
-      float aIn = 1.0 - smoothstep(-fw2, fw2, dIn);
-      bloodCol = mix(uBloodRim, mix(uBloodColor, uBloodDry, smoothstep(2.0, 14.0, bAge)), aIn);
-      bloodA = max(aRim, aIn);
-    }
-  }
-`;
