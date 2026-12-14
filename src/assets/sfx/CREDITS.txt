@@ -7,3 +7,5 @@
 - slam: rubberduck "100 CC0 SFX" (opengameart.org/content/100-cc0-sfx)의 slam, CC0 — 가공: 음높이 낮춤·길이
 - pop: rubberduck "100 CC0 SFX" (opengameart.org/content/100-cc0-sfx)의 plop_01/02, CC0
 - canhiss·canclick·canclack: "Can of soda (opening)" — Joseph Sardin, BigSoundBank (bigsoundbank.com/can-of-soda-opening-s0116.html), CC0 — 가공: 한 녹음을 세 조각으로 잘라 냄(칙 0.105~0.35초, 딸깍 0.455~0.76초, 탁 0.335~0.405초)·페이드·음량 맞춤
+- gulp: "Drink from the gourd #1, #2" — Joseph Sardin & Axeline T., BigSoundBank (bigsoundbank.com/drink-from-the-gourd-1-s3247.html, drink-from-the-gourd-2-s3248.html), CC0 — 가공: 꿀꺽 넘기는 소리 4개만 잘라 냄(0.19~0.26초, 병이 울리는 금속성 꼬리는 잘라 냄)·페이드·음량 맞춤
+- canclang: "Tin #1", "Tin can #2~#4" — DenisChardonnet, BigSoundBank (bigsoundbank.com/tin-1-s0246.html, tin-can-2-s0247.html, tin-can-3-s0248.html, tin-can-4-s0249.html), CC0 — 가공: 앞뒤 무음 잘라 냄·끝 페이드·음량 맞춤

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { toonMesh, uniqueToonMat, toonMat, outlineMat } from '../render/toon';
+import { toonMesh, uniqueToonMat, toonMat, outlineMat, regOutline } from '../render/toon';
 import { damp, clamp, rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
 
@@ -8,6 +8,8 @@ import { tuning } from '../debug/tuning';
 const GLOVE = 0xf6f1e4;
 const GLOVE_HOT = 0xffa08c; // 차지할수록 손이 달아오른다
 const GLOVE_FLASH = 0xffe14d;
+const GLOVE_RED = 0xec4f47; // 쥬스 기운: 빨갛게 달아오른 장갑(아주 살짝 파스텔)
+const GLOVE_RED_DEEP = 0xd6332d; // 심장 박동으로 부풀 때 더 진하게
 const HOSE = 0x24252d;
 const OUTLINE = 0.0055;
 const S = 1.35; // 장갑 크기
@@ -309,6 +311,8 @@ const _one = new THREE.Vector3(1, 1, 1);
 const _white = new THREE.Color(GLOVE);
 const _hot = new THREE.Color(GLOVE_HOT);
 const _gold = new THREE.Color(GLOVE_FLASH);
+const _red = new THREE.Color(GLOVE_RED);
+const _redDeep = new THREE.Color(GLOVE_RED_DEEP);
 
 class Hand {
   readonly root = new THREE.Object3D();
@@ -333,6 +337,17 @@ class Hand {
   readonly vel = new THREE.Vector3();
   readonly stretch = new THREE.Vector3();
   squash = 0;
+  // 쥬스 기운: 물 채운 고무장갑처럼 손가락·손바닥이 법선 방향으로 빵빵하게 부푼다(셰이더에서, 단위 m)
+  // sag = 아래쪽(화면 기준)이 물 무게로 더 처지는 정도, shine = 고무 반짝임
+  readonly puff = { swell: { value: 0 }, sag: { value: 0 }, shine: { value: 0 } };
+  puffK = 0; // 부푼 비율(평소 기운 = 1, 박동 때 더). 손바닥이 풍선처럼 둥글어지고 손가락이 쫙 벌어지며 펴진다
+  private palm!: THREE.Mesh;
+  private palmGeos: THREE.BufferGeometry[] = [];
+  private palmBase: Float32Array[] = [];
+  private palmNorm: Float32Array[] = [];
+  private palmK = 0;
+  // 손목 소맷단은 부풀지 않게 따로 둔 재질(색만 장갑 재질을 매 프레임 따라감)
+  readonly cuffMat = uniqueToonMat(GLOVE);
   readonly elbow = new THREE.Vector3();
   readonly elbowVel = new THREE.Vector3();
   readonly shoulder: THREE.Vector3;
@@ -365,10 +380,17 @@ class Hand {
     parent: THREE.Object3D,
   ) {
     this.mat = uniqueToonMat(GLOVE);
+    puffToon(this.mat, this.puff);
     const glove = { outline: OUTLINE, cast: false, receive: false, mat: this.mat };
 
-    this.root.add(toonMesh(palmGeo, GLOVE, glove));
-    this.root.add(toonMesh(cuffGeo, GLOVE, glove));
+    // 손바닥은 손마다 따로(부풀 때 손목 쪽이 좁아지게 꼭짓점을 직접 옮긴다)
+    this.palm = toonMesh(palmGeo.clone(), GLOVE, glove);
+    this.root.add(this.palm);
+    this.palmGeos = [this.palm.geometry, (this.palm.children[0] as THREE.Mesh).geometry];
+    this.palmBase = this.palmGeos.map((g) => (g.getAttribute('position').array as Float32Array).slice());
+    this.palmNorm = this.palmGeos.map((g) => (g.getAttribute('normal').array as Float32Array).slice());
+    const cuff = toonMesh(cuffGeo, GLOVE, { ...glove, mat: this.cuffMat });
+    this.root.add(cuff);
 
     // 손가락을 부채꼴로 쫙 벌린다 (만화 장갑처럼)
     [0.03, 0, -0.03].forEach((x, i) => {
@@ -389,11 +411,55 @@ class Hand {
     this.thumb.add(this.thumbBend.mesh);
     this.root.add(this.thumb);
 
+    // 장갑 외곽선도 같이 부푼다(다른 데 쓰는 공용 외곽선 재질 대신 이 손 전용)
+    const shared = outlineMat(OUTLINE);
+    const own = puffOutline(this.puff);
+    this.root.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.material === shared && o.parent !== cuff) o.material = own;
+    });
+
     this.root.matrixAutoUpdate = false;
     parent.add(this.root);
 
     this.shoulder = new THREE.Vector3(side * 0.5, -0.46, -0.08);
     this.hose = new Hose(parent, 0.021);
+  }
+
+  // 손바닥을 풍선처럼: 손끝 쪽은 넓고 두껍게, 손목 쪽은 소맷단 굵기로 곧게 좁아진다
+  // (통째로 키우면 손목 쪽이 소맷단 밖으로 불룩 튀어나왔음)
+  private inflatePalm(pk: number) {
+    if (Math.abs(pk - this.palmK) < 0.003) return;
+    this.palmK = pk;
+    const zc = -0.045 * S; // 손바닥 구 중심
+    const rz = 0.05 * S * 0.85;
+    this.palmGeos.forEach((g, gi) => {
+      const b = this.palmBase[gi];
+      const bn = this.palmNorm[gi];
+      const a = g.getAttribute('position') as THREE.BufferAttribute;
+      const na = g.getAttribute('normal') as THREE.BufferAttribute;
+      const p = a.array as Float32Array;
+      const n = na.array as Float32Array;
+      for (let i = 0; i < p.length; i += 3) {
+        const u = (b[i + 2] - zc) / rz; // -1 손끝 쪽 ~ +1 손목 쪽
+        const t = Math.min(1, Math.max(0, (u + 0.3) / 1.3));
+        const w = 1 - t * t * (3 - 2 * t); // 손목 쪽으로 갈수록 0
+        const sx = 1 + 0.6 * pk * w;
+        const sy = 1 + 0.45 * pk * w;
+        p[i] = b[i] * sx;
+        p[i + 1] = b[i + 1] * sy;
+        p[i + 2] = b[i + 2] - 0.012 * pk * (1 - t); // 손끝 쪽만 조금 앞으로
+        // 법선은 늘인 만큼 반대로(구 이음매에서 갈라지지 않게 다시 계산하지 않음)
+        const nx = bn[i] / sx;
+        const ny = bn[i + 1] / sy;
+        const nz = bn[i + 2];
+        const l = Math.hypot(nx, ny, nz) || 1;
+        n[i] = nx / l;
+        n[i + 1] = ny / l;
+        n[i + 2] = nz / l;
+      }
+      a.needsUpdate = true;
+      na.needsUpdate = true;
+    });
   }
 
   kick(v: THREE.Vector3) {
@@ -477,18 +543,24 @@ class Hand {
       this.wyv += (ax * wk * wg - this.wy * wk - this.wyv * wc) * sd;
       this.wy = clamp(this.wy + this.wyv * sd, -0.6, 0.6);
     }
+    // 물 채운 고무장갑: 손바닥은 풍선처럼 둥글게(특히 두께), 손가락은 빵빵해져 잘 안 굽고 쫙 벌어진다
+    const pk = Math.max(0, this.puffK);
+    // 두께를 많이 키우면 1인칭에서 앞으로 뻗은 손가락이 손바닥 뒤로 가려진다 → 두께는 조금, 폭을 넓게
+    this.inflatePalm(pk);
+    const stiff = 1 - Math.min(0.65, 0.65 * pk);
     for (const f of this.fingers) {
+      const curl = f.curl * stiff;
       // 뿌리에서 조금 꺾이고, 나머지는 손가락 전체가 둥글게 말린다 + 관성으로 휨
-      f.knuckle.rotation.x = -f.curl * 0.45;
-      const loose = 1 - clamp(f.curl, 0, 1) * 0.8; // 주먹 쥐면 덜 흐느적
-      f.bender.bend(f.curl * 2.3 + f.fx * loose, f.fy * loose);
-      // 주먹 쥘수록 부채꼴이 모인다
-      f.knuckle.rotation.y = f.spread * (1 - clamp(f.curl, 0, 1) * 0.8);
+      f.knuckle.rotation.x = -curl * 0.45;
+      const loose = 1 - clamp(curl, 0, 1) * 0.8; // 주먹 쥐면 덜 흐느적
+      f.bender.bend(curl * 2.3 + f.fx * loose, f.fy * loose);
+      // 주먹 쥘수록 부채꼴이 모인다. 부풀면 더 벌어진다
+      f.knuckle.rotation.y = f.spread * (1 - clamp(curl, 0, 1) * 0.8) * (1 + 0.55 * pk);
     }
-    const tc = clamp(Math.min(this.fingers[1].curl, this.thumbCap), -0.3, 1.2);
+    const tc = clamp(Math.min(this.fingers[1].curl, this.thumbCap), -0.3, 1.2) * stiff;
     this.thumb.rotation.x = -tc * 0.5;
     this.thumbBend.bend(Math.max(0, tc) * 1.4);
-    this.thumb.rotation.y = this.side * (1.1 - clamp(tc, 0, 1) * 0.6);
+    this.thumb.rotation.y = this.side * (1.1 - clamp(tc, 0, 1) * 0.6 + 0.6 * pk);
 
     // 팔꿈치 스프링: 어깨와 손목 사이에서 처지고, 늦게 따라오며 출렁인다
     _t.lerpVectors(this.shoulder, this.disp, 0.5);
@@ -595,6 +667,68 @@ class Hand {
   }
 }
 
+type Puff = { swell: { value: number }; sag: { value: number }; shine: { value: number } };
+
+// 장갑 툰 재질에 '물 채운 고무장갑' 부풂을 끼운다: 화면 기준 법선 방향으로 밀어내고(아래쪽은 sag만큼 더),
+// 고무처럼 위쪽에 또렷한 반짝임 한 점. 값이 0이면 평소와 똑같다
+function puffToon(m: THREE.MeshToonMaterial, u: Puff) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uSwell = u.swell;
+    sh.uniforms.uSag = u.sag;
+    sh.uniforms.uShine = u.shine;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uSwell;\nuniform float uSag;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        if (uSwell > 0.0) {
+          vec3 swN = normalize(transformedNormal);
+          mvPosition.xyz += swN * uSwell * (1.0 + uSag * max(0.0, -swN.y));
+          gl_Position = projectionMatrix * mvPosition;
+        }`,
+      );
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uShine;')
+      .replace(
+        '#include <opaque_fragment>',
+        `if (uShine > 0.0) {
+          float hl = dot(normalize(normal), normalize(vec3(-0.4, 0.75, 1.0)));
+          float aa = fwidth(hl);
+          outgoingLight = mix(outgoingLight, vec3(1.0, 0.94, 0.92), uShine * 0.85 * smoothstep(0.955 - aa, 0.955 + aa, hl));
+        }
+        #include <opaque_fragment>`,
+      );
+  };
+  m.customProgramCacheKey = () => 'puffGlove';
+}
+
+// 부푸는 장갑 전용 외곽선(공용 외곽선 셰이더와 같고, 같은 만큼 부풂)
+function puffOutline(u: Puff) {
+  return regOutline(
+    new THREE.ShaderMaterial({
+      uniforms: { thickness: { value: OUTLINE }, color: { value: new THREE.Color(0x15151a) }, uSwell: u.swell, uSag: u.sag },
+      vertexShader: /* glsl */ `
+        uniform float thickness;
+        uniform float uSwell;
+        uniform float uSag;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vec3 vn = normalize(normalMatrix * normal);
+          float d = -mv.z;
+          mv.xyz += vn * (thickness * clamp(d * 0.3, 0.7, 3.0) + uSwell * (1.0 + uSag * max(0.0, -vn.y)));
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 color;
+        void main() { gl_FragColor = vec4(color, 1.0); }
+      `,
+      side: THREE.BackSide,
+    }),
+  );
+}
+const _c = new THREE.Color();
+
 // 2차원 감쇠 스프링 한 걸음
 function spring(p: THREE.Vector2, v: THREE.Vector2, tx: number, ty: number, k: number, c: number, dt: number) {
   v.x += ((tx - p.x) * k - v.x * c) * dt;
@@ -670,8 +804,15 @@ export class Hands {
   // 풀리는 동안에는 마지막 순간의 어긋남(왼손이 기준 자세에서 벗어난 만큼)을 고정해 두고 서서히 뺀다
   // (기준을 바로 바꾸면 오른손이 튀고, 계속 따라가면 곧바로 마시기 시작할 때 오른손이 입 쪽으로 끌려감)
   private readonly steadyDelta = new THREE.Matrix4();
-  superGlow = 0; // 필살 버프(0~1): 오른손 장갑이 금빛으로 맥박 친다
-  private glowT = 0;
+  superGlow = 0; // 필살 버프(0~1): 오른손이 빨갛게 달아올라 부어서 심장 박동에 맞춰 뛴다
+  // 부푼 정도는 감쇠 약한 스프링: 심장이 뛸 때마다 걷어차면 물 찬 풍선처럼 출렁이며 가라앉는다
+  private puffX = 0;
+  private puffV = 0;
+  private dubT = -1; // 두 번째 '쿵'까지 남은 시간
+  beat() {
+    this.puffV += tuning.super.swellBeat * 17;
+    this.dubT = 0.17; // 심장 소리와 같은 간격
+  }
   private bobT = 0;
   private bobAmt = 0;
   private look = new THREE.Vector2(); // 부드럽게 거른 시점 회전 속도(라디안/초)
@@ -956,10 +1097,27 @@ export class Hands {
     // 차지할수록 장갑이 달아오르고, 퍼펙트 순간엔 금빛으로 번쩍
     this.flashT = Math.max(0, this.flashT - realDt);
     const m = this.right.mat;
-    this.glowT += realDt;
+    // 쥬스 기운: 물 채운 고무장갑처럼 빵빵. 심장이 쿵-쿵 뛸 때마다 더 부풀었다 출렁이며 가라앉는다
+    const SP = tuning.super;
+    if (this.dubT > 0) {
+      this.dubT -= realDt;
+      if (this.dubT <= 0) this.puffV += SP.swellBeat * 17 * 0.6;
+    }
+    const target = this.superGlow * SP.swell;
+    const sdt = Math.min(realDt, 1 / 30);
+    this.puffV += ((target - this.puffX) * 290 - this.puffV * 8) * sdt;
+    this.puffX += this.puffV * sdt;
+    if (this.superGlow < 0.001 && Math.abs(this.puffX) < 1e-5) this.puffX = this.puffV = 0;
+    const P = this.right.puff;
+    P.swell.value = Math.max(0, this.puffX);
+    this.right.puffK = SP.swell > 0 ? this.puffX / SP.swell : 0;
+    P.sag.value = SP.swellSag;
+    P.shine.value = this.superGlow;
+    const pulse = SP.swellBeat > 0 ? Math.min(1, Math.max(0, (this.puffX - target) / SP.swellBeat)) : 0;
     if (this.flashT > 0) m.color.lerpColors(_white, _gold, this.flashT / 0.18);
-    else if (this.superGlow > 0.01) m.color.lerpColors(_white, _gold, this.superGlow * (0.55 + 0.35 * Math.sin(this.glowT * 9)));
+    else if (this.superGlow > 0.01) m.color.lerpColors(_white, _c.lerpColors(_red, _redDeep, pulse), this.superGlow);
     else m.color.lerpColors(_white, _hot, this.isCharging ? this.charging * 0.7 : 0);
+    this.right.cuffMat.color.copy(m.color);
   }
 
   // 시점 돌리기: 꼬리처럼 낭창한 손목

@@ -14,7 +14,7 @@ import { tuning } from '../debug/tuning';
 // 출처는 src/assets/sfx/CREDITS.txt
 const FILES = import.meta.glob('../assets/sfx/*/*.{ogg,mp3,wav}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 export type SfxEvent =
-  | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly' | 'pop' | 'canhiss' | 'canclick' | 'canclack';
+  | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly' | 'pop' | 'canhiss' | 'canclick' | 'canclack' | 'gulp' | 'canclang';
 
 const smooth = (a: number, b: number, x: number) => {
   const k = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -528,6 +528,7 @@ export class Sfx {
   gulp() {
     const ctx = this.ready();
     if (!ctx) return;
+    if (this.sample('gulp', 0.7)) return;
     const t = ctx.currentTime;
     const p = rand(0.92, 1.08);
     this.thump(ctx, t, 210 * p, 95 * p, 0.38, 0.09);
@@ -553,6 +554,8 @@ export class Sfx {
     if (!ctx) return;
     const t = ctx.currentTime;
     const out = this.spot(p);
+    // 녹음(빈 깡통이 바닥에 떨어져 튀는 땡그랑). 없으면 아래 합성음
+    if (this.sample('canclang', 0.5, 1, { dest: out, reverb: 0.2 })) return;
     for (const [d, g] of [
       [0, 0.22],
       [0.2, 0.13],

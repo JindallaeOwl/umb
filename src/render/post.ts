@@ -68,9 +68,11 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
     float r = length(v);
     float ang = atan(v.y, v.x);
     float wob = 0.05 * sin(ang * 7.0 + uTime * 5.0) + 0.04 * sin(ang * 13.0 - uTime * 7.0);
-    float e = smoothstep(0.42 - uAuraBeat * 0.08, 0.95, r + wob);
+    // 박동 땐 테두리가 조금 부풀고 붉어진다(부풂은 작게: 크게 튀면 일렁임이 처음부터 다시 도는 것처럼 보였음)
+    float e = smoothstep(0.5 - uAuraBeat * 0.035, 0.97, r + wob);
     vec3 col = mix(vec3(1.0, 0.22, 0.08), vec3(1.0, 0.82, 0.25), smoothstep(0.6, 1.0, r + wob * 2.0));
-    c = mix(c, col, e * uAura * (0.55 + uAuraBeat * 0.3));
+    col = mix(col, vec3(1.0, 0.1, 0.04), uAuraBeat * 0.45);
+    c = mix(c, col, e * uAura * (0.55 + uAuraBeat * 0.25));
   }
 
   if (uFlash > 0.0) {
@@ -120,7 +122,11 @@ export class PostFX {
   private lines = 0;
   charge = 0;
   aura = 0; // 필살 버프 기운(0~1)
-  auraBeat = 0; // 심장 박동 때 1 → 빠르게 줄어듦
+  private beatAge = 9; // 마지막 심장 박동 뒤 흐른 시간
+  /** 심장 박동: 기운 테두리가 짧게 차올랐다(0.07초) 부드럽게 잦아든다. 한 프레임에 확 튀면 일렁임이 초기화되는 것처럼 보였음 */
+  beat() {
+    this.beatAge = 0;
+  }
   private time = 0;
   private seq: [number, number][] = []; // 임팩트 프레임 컷 순서: [길이(초), 0 그대로 / 1 흑백 반전 / 2 빨강]
   private seqT = 0;
@@ -160,9 +166,11 @@ export class PostFX {
 
     this.time += realDt;
     e.u('uTime').value = this.time;
-    this.auraBeat = Math.max(0, this.auraBeat - realDt * 3);
+    this.beatAge += realDt;
+    const ba = this.beatAge;
+    const rise = Math.min(1, ba / 0.07);
     e.u('uAura').value = this.aura;
-    e.u('uAuraBeat').value = this.auraBeat;
+    e.u('uAuraBeat').value = ba < 0.07 ? rise * rise * (3 - 2 * rise) : Math.exp(-(ba - 0.07) * 5);
 
     // 임팩트 프레임: 앞 절반은 흑백 반전, 뒤 절반은 빨강
     if (this.seq.length > 0) {

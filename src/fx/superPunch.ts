@@ -52,12 +52,6 @@ interface Ring {
   alpha: number;
   vel: THREE.Vector3; // 연속 소닉붐 고리는 뒤로 밀려난다
 }
-interface Spark {
-  mesh: THREE.Mesh;
-  vel: THREE.Vector3;
-  t: number;
-  life: number;
-}
 // 하얀 리본 꼬리: 지나간 자리를 점으로 기억하고, 매 프레임 카메라를 향한 띠로 다시 만든다(오래된 점일수록 가늘어짐)
 const RIB_N = 64;
 class Ribbon {
@@ -169,8 +163,6 @@ export class SuperPunch {
   private sonics: Ring[] = []; // 날아가는 동안 연속 소닉붐 고리
   private cones: Ring[] = []; // 맞은 순간 때린 방향으로 뻗는 바람 압력 원뿔
   private sonicState = new Map<Dummy, { n: number; t: number }>();
-  private sparks: Spark[] = [];
-  private sparkT = 0;
   private holed = new Map<Dummy, number[]>(); // 날아가며 이미 뚫은 구름
   private sunBound = new Set<Dummy>(); // 태양으로 날아가는 중
   private blast: SunBlast;
@@ -180,7 +172,7 @@ export class SuperPunch {
 
   constructor(
     scene: THREE.Scene,
-    handScene: THREE.Scene,
+    _handScene: THREE.Scene, // 예전 장갑 불꽃용(지금은 안 씀)
     private d: SuperDeps,
   ) {
     // 충격파: 입체 도넛 고리(큰 것), 얇은 소닉붐 고리(연속), 바람 압력 원뿔. 전부 하얀 반투명, 깊이는 안 씀
@@ -201,15 +193,6 @@ export class SuperPunch {
     const cg = new THREE.ConeGeometry(1, 1, 40, 1, true);
     cg.translate(0, -0.5, 0).rotateX(Math.PI).rotateX(Math.PI / 2);
     mk(cg, true, this.cones, 1);
-    // 장갑 스파크: 손 장면에 짧은 금빛 줄 여러 개
-    const sg = new THREE.BoxGeometry(0.006, 0.006, 0.05);
-    const sm = new THREE.MeshBasicMaterial({ color: 0xffe36b, fog: false });
-    for (let i = 0; i < 28; i++) {
-      const mesh = new THREE.Mesh(sg, sm);
-      mesh.visible = false;
-      handScene.add(mesh);
-      this.sparks.push({ mesh, vel: new THREE.Vector3(), t: 1, life: 1 });
-    }
     // 하얀 리본 꼬리(외곽선 없음, 사용자 지시)
     const fillMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, depthWrite: false, fog: false });
     for (let i = 0; i < 4; i++) this.ribbons.push(new Ribbon(scene, fillMat));
@@ -441,7 +424,7 @@ export class SuperPunch {
       if (this.boomIn < 0) this.boom();
     }
 
-    // 버프 표시: 기운(화면 가장자리), 장갑 금빛 맥박, 스파크, 심장 박동
+    // 버프 표시: 기운(화면 가장자리), 오른손이 빨갛게 달아올라 부어서 심장처럼 뛴다, 심장 박동
     this.aura += ((this.charged ? 1 : 0) - this.aura) * (1 - Math.exp(-realDt * 6));
     gfx.post.aura = this.aura * S.aura;
     hands.superGlow = this.aura;
@@ -450,23 +433,9 @@ export class SuperPunch {
       if (this.beatT <= 0) {
         this.beatT = 0.85;
         sfx.heartbeat();
-        gfx.post.auraBeat = 1;
+        gfx.post.beat();
+        hands.beat();
       }
-      this.sparkT -= realDt;
-      while (this.sparkT <= 0) {
-        this.sparkT += 1 / 30;
-        this.spark();
-      }
-    }
-    for (const s of this.sparks) {
-      if (s.t >= s.life) continue;
-      s.t += realDt;
-      if (s.t >= s.life) {
-        s.mesh.visible = false;
-        continue;
-      }
-      s.mesh.position.addScaledVector(s.vel, realDt);
-      s.mesh.scale.set(1, 1, 1 - s.t / s.life);
     }
 
     // 고리·원뿔: 빠르게 커지며 옅어진다
@@ -520,18 +489,6 @@ export class SuperPunch {
     }
     r.mat.uniforms.uOpacity.value = (1 - r.t / r.life) ** 1.5 * r.alpha;
     return true;
-  }
-
-  private spark() {
-    const s = this.sparks.find((x) => x.t >= x.life);
-    if (!s) return;
-    this.d.hands.gloveWorld(s.mesh.position);
-    s.mesh.position.add(_a.set(rand(-0.05, 0.05), rand(-0.04, 0.06), rand(-0.05, 0.03)));
-    s.vel.set(rand(-1, 1), rand(-0.3, 1.2), rand(-0.6, 0.6)).normalize().multiplyScalar(rand(0.25, 0.6));
-    s.mesh.lookAt(_b.copy(s.mesh.position).add(s.vel));
-    s.t = 0;
-    s.life = rand(0.12, 0.25);
-    s.mesh.visible = true;
   }
 
   private twinkle(at: THREE.Vector3) {

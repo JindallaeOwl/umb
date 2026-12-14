@@ -261,6 +261,9 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   su.add(SU, 'starSize', 1, 15, 0.5);
   su.add(SU, 'respawn', 0.5, 6, 0.1);
   su.add(SU, 'aura', 0, 2, 0.05);
+  su.add(SU, 'swell', 0, 0.04, 0.001);
+  su.add(SU, 'swellBeat', 0, 0.02, 0.001);
+  su.add(SU, 'swellSag', 0, 2, 0.05);
   su.close();
 
   const pl = gui.addFolder('player');
