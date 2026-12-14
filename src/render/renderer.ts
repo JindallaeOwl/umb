@@ -8,9 +8,8 @@ import { PostFX } from './post';
 
 const MAX_PIXEL_RATIO = 1.5;
 const MIN_PIXEL_RATIO = 0.75;
-// 화면 배율(노트북은 보통 125~150%)과 상관없이 1배로 시작한다. 내장 그래픽(Iris Xe)에선 1.5배면 픽셀이 2.25배라 버겁다.
-// 여유가 많으면(평균 70fps 이상) 최대 1.5배까지 조금씩 올린다
-const START_PIXEL_RATIO = 1;
+// 화면 배율 그대로(최대 1.5) 시작한다. 1배로 시작하면 60Hz 화면에선 70fps를 못 넘어 끝내 안 올라가
+// 노트북(배율 125~150%)에서 계속 흐릿했다(Iris Xe에서 60fps는 지켜짐). 느리면 아래 자동 조절이 내린다
 const STEP_DOWN = 0.25; // 느릴 때는 한 번에 크게 내려 버벅이는 시간을 줄인다(내릴 때마다 버퍼를 다시 만들어 멈칫한다)
 const STEP_UP = 0.1;
 
@@ -31,7 +30,7 @@ export class Graphics {
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
-    this.pixelRatio = Math.min(window.devicePixelRatio, START_PIXEL_RATIO);
+    this.pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
