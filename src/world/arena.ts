@@ -5,6 +5,7 @@ import { toonMesh, toonVertexMat, paint } from '../render/toon';
 import { WALL_COLOR, BAND_COLOR, WALL_H, WALL_T } from './walls';
 import { PAL } from '../render/palette';
 import { FIELD_COLORS, hillGeometry } from './field';
+import { BloodSlots, bloodMat } from '../fx/surfaceBlood';
 
 export const ARENA_HALF = 13;
 export const YARD_HALF = 34; // 벽 너머 들판에서 허수아비·플레이어가 갈 수 있는 범위(투명 벽)
@@ -23,7 +24,7 @@ function staticBox(
   size: [number, number, number],
   pos: [number, number, number],
   color: number,
-  opts: { outline?: number | false; cast?: boolean; noMesh?: boolean } = {},
+  opts: { outline?: number | false; cast?: boolean; noMesh?: boolean; pillar?: boolean } = {},
 ) {
   if (!opts.noMesh) {
     const mesh = toonMesh(new THREE.BoxGeometry(...size), color, { outline: opts.outline ?? 0.03, cast: opts.cast ?? false });
@@ -37,8 +38,11 @@ function staticBox(
       .setFriction(0.9)
       .setRestitution(0.1),
   );
-  phys.own(col, { kind: 'static' });
+  phys.own(col, opts.pillar ? { kind: 'static', pillar: true } : { kind: 'static' });
 }
+
+/** 기둥에 묻은 핏자국(기둥은 움직이지 않으니 월드 좌표 그대로) */
+export const pillarBlood = new BloodSlots();
 
 export function buildArena(scene: THREE.Scene, phys: Physics) {
   const H = ARENA_HALF;
@@ -109,9 +113,14 @@ export function buildArena(scene: THREE.Scene, phys: Physics) {
   // 기둥 2개 (기둥 + 받침을 한 메시로)
   const pillarGeos: THREE.BufferGeometry[] = [];
   for (const x of [-5.5, 5.5]) {
-    staticBox(scene, phys, [1.3, wallH, 1.3], [x, wallH / 2, -5], C.pillar, { noMesh: true });
+    staticBox(scene, phys, [1.3, wallH, 1.3], [x, wallH / 2, -5], C.pillar, { noMesh: true, pillar: true });
     pillarGeos.push(paint(new THREE.BoxGeometry(1.3, wallH, 1.3).translate(x, wallH / 2, -5), C.pillar));
     pillarGeos.push(paint(new THREE.BoxGeometry(1.7, 0.4, 1.7).translate(x, 0.2, -5), C.trim));
+    // 받침: 핏방울이 묻게 판정만(몸들은 지금처럼 부딪히지 않음)
+    const base = phys.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.85, 0.2, 0.85).setTranslation(x, 0.2, -5).setCollisionGroups(GROUPS.decor),
+    );
+    phys.own(base, { kind: 'static', pillar: true });
   }
-  scene.add(toonMesh(mergeGeometries(pillarGeos), C.pillar, { outline: 0.03, cast: true, mat: toonVertexMat() }));
+  scene.add(toonMesh(mergeGeometries(pillarGeos), C.pillar, { outline: 0.03, cast: true, mat: bloodMat(toonVertexMat(), pillarBlood) }));
 }

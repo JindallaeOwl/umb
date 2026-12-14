@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { Interp } from '../physics/interp';
-import { toonMesh, toonVertexMat, paint } from '../render/toon';
+import { toonMesh, toonVertexMat, toonMat, paint } from '../render/toon';
+import { BloodSlots, bloodMat } from '../fx/surfaceBlood';
 import { rand } from '../core/pool';
 import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
@@ -48,6 +49,11 @@ const _zero = new THREE.Vector3();
 const _chairCenter = new THREE.Vector3(0, 0.45, 0);
 const _pq = new THREE.Quaternion();
 const _pv = new THREE.Vector3();
+const _bq = new THREE.Quaternion();
+const _bp = new THREE.Vector3();
+const _bn = new THREE.Vector3();
+const _bd = new THREE.Vector3();
+const _bv = new THREE.Vector3();
 
 const PIECE_LIFE = 3;
 const PIECE_FADE = 0.35;
@@ -102,6 +108,8 @@ export class Prop {
   private popT = -1; // 제자리에 '뿅' 다시 나타날 때 크기 튀기는 시간(<0 이면 끝)
   /** 모양(벽 쓸기·자리 확인용, 가운데 기준) */
   readonly shape: RAPIER.Shape;
+  /** 묻은 핏자국(몸체 자기 좌표). 부서지면 조각도 같은 목록을 읽어 피가 조각에 붙은 채 날아간다 */
+  readonly blood = new BloodSlots();
   /** 제자리에 다시 나타날 때 — 연기·소리용 */
   onPoof?: (pos: THREE.Vector3) => void;
 
@@ -127,7 +135,7 @@ export class Prop {
     this.body = w.createRigidBody(bodyDesc);
 
     if (kind === 'crate') {
-      this.mesh = toonMesh(getCrateGeo(), color, { outline: 0.025, mat: toonVertexMat() });
+      this.mesh = toonMesh(getCrateGeo(), color, { outline: 0.025, mat: bloodMat(toonVertexMat(), this.blood) });
       const c = w.createCollider(
         RAPIER.ColliderDesc.cuboid(0.4, 0.4, 0.4).setMass(9).setFriction(0.8).setCollisionGroups(GROUPS.prop),
         this.body,
@@ -135,7 +143,7 @@ export class Prop {
       phys.own(c, { kind: 'prop', id });
       this.colliders.push(c);
     } else {
-      this.mesh = toonMesh(getChairGeo(), color, { outline: 0.02 });
+      this.mesh = toonMesh(getChairGeo(), color, { outline: 0.02, mat: bloodMat(toonMat(color), this.blood) });
       const c1 = w.createCollider(
         RAPIER.ColliderDesc.cuboid(0.25, 0.26, 0.25).setTranslation(0, 0.26, 0).setMass(5).setFriction(0.8).setCollisionGroups(GROUPS.prop),
         this.body,
@@ -152,7 +160,8 @@ export class Prop {
     this.interp = new Interp(this.body, this.mesh);
 
     const defs = kind === 'crate' ? CRATE_PIECES : CHAIR_PIECES;
-    for (const d of defs) {
+    for (let i = 0; i < defs.length; i++) {
+      const d = defs[i];
       const pb = w.createRigidBody(
         RAPIER.RigidBodyDesc.dynamic().setTranslation(0, -50, 0).setLinearDamping(0.1).setAngularDamping(0.3).setEnabled(false),
       );
@@ -164,11 +173,12 @@ export class Prop {
           .setCollisionGroups(GROUPS.debris),
         pb,
       );
-      phys.own(pc, { kind: 'debris' });
-      const pm = toonMesh(boxGeo(d.size), color, { outline: 0.018 });
+      phys.own(pc, { kind: 'debris', prop: id, piece: i });
+      const local = new THREE.Vector3(...d.pos);
+      const pm = toonMesh(boxGeo(d.size), color, { outline: 0.018, mat: bloodMat(toonMat(color), this.blood, local) });
       pm.visible = false;
       scene.add(pm);
-      this.pieces.push({ body: pb, mesh: pm, interp: new Interp(pb, pm), local: new THREE.Vector3(...d.pos) });
+      this.pieces.push({ body: pb, mesh: pm, interp: new Interp(pb, pm), local });
     }
   }
 
@@ -274,12 +284,28 @@ export class Prop {
     }
   }
 
+  /** 핏방울이 몸체(piece < 0) 또는 조각에 닿음: 월드 좌표를 몸체 자기 좌표로 옮겨 핏자국을 남긴다 */
+  addBlood(piece: number, at: THREE.Vector3, normal: THREE.Vector3, vel: THREE.Vector3, size: number) {
+    const b = piece < 0 ? this.body : this.pieces[piece]?.body;
+    if (!b) return;
+    const t = b.translation();
+    const r = b.rotation();
+    _bq.set(r.x, r.y, r.z, r.w).invert();
+    _bp.set(at.x - t.x, at.y - t.y, at.z - t.z).applyQuaternion(_bq);
+    if (piece >= 0) _bp.add(this.pieces[piece].local);
+    _bn.copy(normal).applyQuaternion(_bq).normalize();
+    _bd.set(0, -1, 0).applyQuaternion(_bq);
+    _bv.copy(vel).applyQuaternion(_bq);
+    this.blood.add(_bp, _bn, _bd, _bv, size);
+  }
+
   push(impulse: THREE.Vector3) {
     if (this.broken) return;
     this.body.applyImpulse(impulse, true);
   }
 
   reset() {
+    this.blood.clear();
     if (this.held) this.release();
     if (this.thrown) this.stopThrown();
     this.broken = false;

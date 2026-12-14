@@ -4,7 +4,8 @@ import { Input } from './core/input';
 import { clamp, rand } from './core/pool';
 import { Graphics } from './render/renderer';
 import { Physics, RAPIER, G, groups, type Owner } from './physics/world';
-import { buildArena, ARENA_HALF } from './world/arena';
+import { buildArena, ARENA_HALF, pillarBlood } from './world/arena';
+import { updateSurfaceBlood } from './fx/surfaceBlood';
 import { Walls, WALL_COLOR, BAND_COLOR, WALL_T, WALL_H } from './world/walls';
 import { Props, type Prop } from './world/props';
 import { Field } from './world/field';
@@ -37,6 +38,7 @@ const _wallHe = { x: WALL_T / 2, y: 0, z: WALL_T / 2 };
 
 const _bp = new THREE.Vector3();
 const _bn = new THREE.Vector3();
+const _bd = new THREE.Vector3();
 
 export class Game {
   private gfx: Graphics;
@@ -238,14 +240,32 @@ export class Game {
     const r = this.bloodRay;
     r.origin = { x: p.x, y: p.y, z: p.z };
     r.dir = { x: v.x / sp, y: v.y / sp, z: v.z / sp };
-    const hit = this.phys.world.castRayAndGetNormal(r, sp * dt + 0.01, true, undefined, groups(0xffff, G.WALL | G.DEBRIS));
+    const hit = this.phys.world.castRayAndGetNormal(r, sp * dt + 0.01, true, undefined, groups(0xffff, G.WALL | G.DEBRIS | G.STATIC | G.PROP | G.DECOR));
     if (!hit) return false;
     const owner = this.phys.ownerOf(hit.collider.handle);
-    if (owner?.kind !== 'wall') return false;
+    if (!owner) return false;
     const at = _bp.copy(p).addScaledVector(v, hit.timeOfImpact / sp);
-    const b = this.walls.bloodHit(owner.id, at, _bn.set(hit.normal.x, hit.normal.y, hit.normal.z), v);
-    if (b && tuning.fx.decals) this.wallBlood.add(b.wall, b.u, b.y, (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3), b.du, b.dv);
-    return true;
+    const n = _bn.set(hit.normal.x, hit.normal.y, hit.normal.z);
+    if (n.lengthSq() < 0.5) return false; // 물체 속에서 출발한 방울
+    const R = (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3);
+    const paint = tuning.fx.decals;
+    if (owner.kind === 'wall') {
+      const b = this.walls.bloodHit(owner.id, at, n, v);
+      if (b && paint) this.wallBlood.add(b.wall, b.u, b.y, R, b.du, b.dv);
+      return true;
+    }
+    // 기둥(움직이지 않으니 월드 좌표 그대로). 바닥 등 다른 고정물은 그냥 지나가 바닥 핏자국이 된다
+    if (owner.kind === 'static') {
+      if (!owner.pillar) return false;
+      if (paint) pillarBlood.add(at, n, _bd.set(0, -1, 0), v, R);
+      return true;
+    }
+    if (owner.kind === 'prop' || (owner.kind === 'debris' && owner.prop !== undefined)) {
+      const pr = this.props.get(owner.kind === 'prop' ? owner.id : owner.prop!);
+      if (paint) pr.addBlood(owner.kind === 'prop' ? -1 : owner.piece!, at, n, v, R);
+      return true;
+    }
+    return false;
   }
   private reset() {
     this.slap.reset();
@@ -260,6 +280,7 @@ export class Game {
     this.decals.clear();
     this.blood.clear();
     this.wallBlood.clear();
+    pillarBlood.clear();
   }
 
   // ── 고정 스텝 ───────────────────────────────
@@ -535,6 +556,7 @@ export class Game {
     this.smokeFx.update(f.simDt);
     this.blood.update(f.simDt);
     this.wallBlood.update(f.simDt, this.gfx.renderer);
+    updateSurfaceBlood(f.simDt);
     this.particles.update(f.simDt);
 
     // 조준점이 맞힐 때 톡 튄다

@@ -11,6 +11,7 @@ export const G = {
   PROP: 1 << 4,
   DEBRIS: 1 << 5,
   WALL: 1 << 6, // 붙어 있는 벽 조각(고정물과 같지만, 무너지는 조각이 벽만 통과하고 바닥에는 닿게 따로 둔다)
+  DECOR: 1 << 7, // 핏방울 판정 전용(기둥 받침 등): 어떤 몸과도 부딪히지 않고, 이 비트를 고르는 질의에만 걸린다
 } as const;
 
 const SOLID = G.STATIC | G.WALL; // 고정물 + 벽 조각
@@ -20,6 +21,7 @@ export const groups = (member: number, filter: number) => (member << 16) | filte
 export const GROUPS = {
   static: groups(G.STATIC, 0xffff),
   wall: groups(G.WALL, 0xffff),
+  decor: groups(G.DECOR, 0xffff),
   player: groups(G.PLAYER, SOLID | G.DUMMY | G.PROP),
   dummy: groups(G.DUMMY, SOLID | G.DUMMY | G.PLAYER | G.PROP | G.RAGDOLL),
   dummyHeld: groups(G.DUMMY, SOLID | G.PROP | G.RAGDOLL),
@@ -35,13 +37,13 @@ export const GROUPS = {
 };
 
 export type Owner =
-  | { kind: 'static' }
+  | { kind: 'static'; pillar?: true } // pillar: 피가 묻는 기둥
   | { kind: 'wall'; id: number } // 부서지는 벽 패널
   | { kind: 'player' }
   | { kind: 'dummy'; id: number }
   | { kind: 'ragdoll'; id: number; part: number }
   | { kind: 'prop'; id: number }
-  | { kind: 'debris' };
+  | { kind: 'debris'; prop?: number; piece?: number }; // prop·piece: 부서진 사물 조각
 
 export class Physics {
   world!: RAPIER.World;
