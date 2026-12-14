@@ -76,7 +76,7 @@ const VERT_BODY = /* glsl */ `
   vSbP = position + uSbOff;
   vSbN = normal;
 `;
-const FRAG_HEAD = /* glsl */ `
+const FRAG_UNIFORMS = /* glsl */ `
   uniform vec4 uSb[${SB_MAX * PER}];
   uniform int uSbN;
   uniform float uSbTime;
@@ -85,24 +85,35 @@ const FRAG_HEAD = /* glsl */ `
   uniform vec3 uSbRimColor;
   uniform vec3 uSbDry;
   uniform float uSbRim;
-  varying vec3 vSbP;
-  varying vec3 vSbN;
   ${BLOOD_SHAPE_GLSL}
 `;
-const FRAG_BODY = /* glsl */ `
+const FRAG_HEAD = FRAG_UNIFORMS + /* glsl */ `
+  varying vec3 vSbP;
+  varying vec3 vSbN;
+`;
+
+/**
+ * 핏자국을 칠하는 조각. pos·nrm = 핏자국 목록과 같은 좌표의 위치·법선 식.
+ * curved = 곡면(인형 몸): 같은 평면 대신 법선이 비슷하고 표면 가까운 곳에 접평면으로 펴서 칠한다
+ */
+function fragBody(pos: string, nrm: string, curved: boolean) {
+  const reject = curved
+    ? 'dot(sn, s1.xyz) < 0.3 || abs(dot(q, s1.xyz)) > 0.6 * s0.w'
+    : 'dot(sn, s1.xyz) < 0.9 || abs(dot(q, s1.xyz)) > 0.025';
+  return /* glsl */ `
   float sbRimA = 0.0, sbInA = 0.0;
   vec3 sbFresh = uSbColor;
   if (uSbN > 0) {
     bGrow = uSbGrow;
     float bd = 1e3, bdd = 1e3, bdry = 0.0;
-    vec3 sn = normalize(vSbN);
+    vec3 sn = normalize(${nrm});
     for (int i = 0; i < ${SB_MAX}; i++) {
       if (i >= uSbN) break;
       vec4 s0 = uSb[i * ${PER}];
       vec4 s1 = uSb[i * ${PER} + 1];
-      vec3 q = vSbP - s0.xyz;
-      // 맞은 면과 같은 면에만(방향이 같고 같은 평면)
-      if (dot(sn, s1.xyz) < 0.9 || abs(dot(q, s1.xyz)) > 0.025) continue;
+      vec3 q = ${pos} - s0.xyz;
+      // 맞은 면에만
+      if (${reject}) continue;
       float age = uSbTime - s1.w;
       float fade = 1.0 - clamp((age - ${BLOOD_LIFE.toFixed(1)}) / 0.6, 0.0, 1.0);
       if (fade <= 0.0) continue;
@@ -130,11 +141,23 @@ const FRAG_BODY = /* glsl */ `
     sbFresh = mix(uSbColor, uSbDry, bdry);
   }
 `;
+}
+const FRAG_BODY = fragBody('vSbP', 'vSbN', false);
 // 바닥·벽 피처럼 조명을 받지 않은 색으로 덮는다
 const FRAG_OUT = /* glsl */ `
   outgoingLight = mix(outgoingLight, uSbRimColor, sbRimA);
   outgoingLight = mix(outgoingLight, sbFresh, sbInA);
 `;
+
+/** 이미 위치·법선 varying이 있는 셰이더(인형 몸)에 끼울 조각들 */
+export function curvedBloodGLSL(pos: string, nrm: string) {
+  return { head: FRAG_UNIFORMS, body: fragBody(pos, nrm, true), out: FRAG_OUT };
+}
+
+/** 셰이더 uniforms에 넣을 값 */
+export function bloodUniforms(slots: BloodSlots) {
+  return { uSb: { value: slots.data }, uSbN: slots.count, ...sbShared };
+}
 
 /**
  * base 재질을 복제해 핏자국을 칠하게 한다(물체마다 하나, 프로그램은 공유).
@@ -142,12 +165,7 @@ const FRAG_OUT = /* glsl */ `
  */
 export function bloodMat(base: THREE.MeshToonMaterial, slots: BloodSlots, offset?: THREE.Vector3) {
   const m = base.clone();
-  const u = {
-    uSb: { value: slots.data },
-    uSbN: slots.count,
-    uSbOff: { value: offset ? offset.clone() : new THREE.Vector3() },
-    ...sbShared,
-  };
+  const u = { ...bloodUniforms(slots), uSbOff: { value: offset ? offset.clone() : new THREE.Vector3() } };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader

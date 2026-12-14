@@ -575,6 +575,41 @@ export class Dummy {
     return best;
   }
 
+  /**
+   * 핏방울이 이번 스텝(p에서 dir로 len만큼)에 몸에 닿는지. 먼저 뼈 위치로 대충 거르고, 가까울 때만 외형 거리 함수로 찾는다.
+   * 처음부터 몸 속에서 출발한 방울은 무시한다
+   */
+  bloodLocate(p: THREE.Vector3, dir: THREE.Vector3, len: number): BodyHit | null {
+    if (!this.root.visible || !this.body) return null;
+    const bones = this.body.skeleton.bones;
+    let cx = 0, cy = 0, cz = 0;
+    for (const b of bones) {
+      const e = b.matrixWorld.elements;
+      cx += e[12];
+      cy += e[13];
+      cz += e[14];
+    }
+    cx /= bones.length;
+    cy /= bones.length;
+    cz /= bones.length;
+    let r2 = 0;
+    for (const b of bones) {
+      const e = b.matrixWorld.elements;
+      r2 = Math.max(r2, (e[12] - cx) ** 2 + (e[13] - cy) ** 2 + (e[14] - cz) ** 2);
+    }
+    const r = Math.sqrt(r2) + 0.7 * this.k + len;
+    if ((p.x - cx) ** 2 + (p.y - cy) ** 2 + (p.z - cz) ** 2 > r * r) return null;
+    const hit = this.locate(p, dir, len);
+    return hit && hit.t > 1e-4 ? hit : null;
+  }
+
+  /** 다른 인형에게서 튄 피를 몸에 묻힌다. speed = 방울 속력, size = 반지름 대략(m) */
+  addBlood(hit: BodyHit, speed: number, size: number) {
+    _o.copy(hit.up).multiplyScalar(-1);
+    _d.copy(hit.look).multiplyScalar(speed);
+    this.marks.blood.add(hit.bind, hit.normal, _o, _d, size);
+  }
+
   // 맞은 자리에 손자국(세면 멍). mirror: 1 = 손바닥, -1 = 손등. side: 손이 지나가는 쪽(손가락 기울기)
   mark(hit: BodyHit, strength: number, mirror: number, side: number): number {
     const M = tuning.marks;

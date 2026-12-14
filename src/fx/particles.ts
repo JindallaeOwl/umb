@@ -157,7 +157,8 @@ class Group {
   private outline: THREE.InstancedMesh | null = null;
   onTrail?: (p: THREE.Vector3, speed: number) => void;
   /** 이번 걸음에 무언가(벽 등)에 닿았나: true면 그 자리에 자국을 남기고 사라진다 */
-  onHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number) => boolean;
+  /** age = 태어난 뒤 지난 시간(초) */
+  onHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number, age: number) => boolean;
 
   constructor(
     scene: THREE.Scene,
@@ -326,7 +327,7 @@ class Group {
       if (this.onHit) {
         this.p.set(this.pos[k], this.pos[k + 1], this.pos[k + 2]);
         this.dv.set(this.vel[k], this.vel[k + 1], this.vel[k + 2]);
-        if (this.onHit(this.p, this.dv, dt, this.size[i])) {
+        if (this.onHit(this.p, this.dv, dt, this.size[i], this.maxLife[i] - this.life[i])) {
           this.life[i] = 0;
           this.m.makeScale(0, 0, 0);
           this.mesh.setMatrixAt(i, this.m);
@@ -473,7 +474,7 @@ export class Particles {
   constructor(
     scene: THREE.Scene,
     onBloodLand: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void,
-    onBloodHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number) => boolean,
+    onBloodHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number, age: number) => boolean,
   ) {
     this.groups = {
       tooth: new Group(scene, DEFS.tooth),

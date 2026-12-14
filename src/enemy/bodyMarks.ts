@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { tuning } from '../debug/tuning';
+import { BloodSlots, bloodUniforms, curvedBloodGLSL } from '../fx/surfaceBlood';
+
+// 몸에 묻은 피(다른 인형에게서 튄 핏방울): 스킨 전 좌표라 래그돌로 꺾여도 붙어 있다
+const BLOOD = curvedBloodGLSL('vBindPos', 'vBindNrm');
 
 // 맞은 자리에 남는 손자국·멍
 // - 허수아비 몸 재질의 셰이더 안에서 직접 칠한다(따로 그리는 메시 없음 → 드로우콜 0, 각도에 따라 깜빡이지 않음)
@@ -137,6 +141,8 @@ const GLSL_FRAG = /* glsl */ `
 
 export class BodyMarks {
   private slots: Slot[] = [];
+  /** 몸에 묻은 핏자국(스킨 전 좌표) */
+  readonly blood = new BloodSlots();
   private stampN = 0;
   readonly uniforms = {
     uMarkC: { value: [] as THREE.Vector4[] },
@@ -243,6 +249,7 @@ export class BodyMarks {
   }
 
   clear() {
+    this.blood.clear();
     for (const s of this.slots) s.used = false;
     for (const P of this.uniforms.uMarkP.value) P.set(0, 0, 0, 0);
   }
@@ -251,7 +258,7 @@ export class BodyMarks {
   patchBody(mat: THREE.MeshToonMaterial) {
     const U = this.uniforms;
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, U);
+      Object.assign(sh.uniforms, U, bloodUniforms(this.blood));
       sh.vertexShader =
         GLSL_COMMON +
         GLSL_SWELL +
@@ -266,7 +273,10 @@ export class BodyMarks {
       sh.fragmentShader =
         GLSL_COMMON +
         GLSL_FRAG +
-        sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb = applyMarks(diffuseColor.rgb);');
+        BLOOD.head +
+        sh.fragmentShader
+          .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb = applyMarks(diffuseColor.rgb);\n' + BLOOD.body)
+          .replace('#include <opaque_fragment>', BLOOD.out + '\n#include <opaque_fragment>');
     };
     mat.customProgramCacheKey = () => 'body-marks';
   }

@@ -9,7 +9,7 @@ import { updateSurfaceBlood } from './fx/surfaceBlood';
 import { Walls, WALL_COLOR, BAND_COLOR, WALL_T, WALL_H } from './world/walls';
 import { Props, type Prop } from './world/props';
 import { Field } from './world/field';
-import { Dummy, DUMMY_TYPES } from './enemy/dummy';
+import { Dummy, DUMMY_TYPES, type BodyHit } from './enemy/dummy';
 import { Player } from './player/controller';
 import { Hands } from './player/hands';
 import { JuiceCan } from './player/juice';
@@ -112,7 +112,7 @@ export class Game {
       (p, v, size) => {
         if (tuning.fx.decals) this.blood.splat(p, (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3), v);
       },
-      (p, v, dt, size) => this.bloodHit(p, v, dt, size),
+      (p, v, dt, size, age) => this.bloodHit(p, v, dt, size, age),
     );
     this.smokeFx = new SmokeFx(this.particles, this.loop);
     this.smokeFx.onPunch = (p) => this.sfx.airPop(p);
@@ -234,13 +234,33 @@ export class Game {
 
   // 핏방울이 이번 걸음에 벽 조각(붙어 있든 날아가든)에 닿으면 그 자리에 핏자국. 벽 너머로 지나가지 않고 사라진다
   private bloodRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
-  private bloodHit(p: THREE.Vector3, v: THREE.Vector3, dt: number, size: number) {
+  private bloodHit(p: THREE.Vector3, v: THREE.Vector3, dt: number, size: number, age: number) {
     const sp = v.length();
     if (sp < 1e-3) return false;
     const r = this.bloodRay;
     r.origin = { x: p.x, y: p.y, z: p.z };
     r.dir = { x: v.x / sp, y: v.y / sp, z: v.z / sp };
-    const hit = this.phys.world.castRayAndGetNormal(r, sp * dt + 0.01, true, undefined, groups(0xffff, G.WALL | G.DEBRIS | G.STATIC | G.PROP | G.DECOR));
+    const len = sp * dt + 0.01;
+    const hit = this.phys.world.castRayAndGetNormal(r, len, true, undefined, groups(0xffff, G.WALL | G.DEBRIS | G.STATIC | G.PROP | G.DECOR));
+    // 인형 몸: 외형 거리 함수로 찾는다(캡슐보다 몸이 작다). 막 튀어나온 방울은 제 몸(입)에서 출발하니 잠깐 건너뛴다
+    if (age > 0.08) {
+      const dir = _bd.set(v.x / sp, v.y / sp, v.z / sp);
+      let best: BodyHit | null = null;
+      let bestD: Dummy | null = null;
+      const maxT = hit ? hit.timeOfImpact + 0.005 : len;
+      for (const d of this.dummies) {
+        if (d.isHeld) continue; // 잡고 때리는 상대에게는 묻히지 않는다(제 피로 너무 많이 묻었음)
+        const h = d.bloodLocate(p, dir, maxT);
+        if (h && (!best || h.t < best.t)) {
+          best = h;
+          bestD = d;
+        }
+      }
+      if (best && bestD) {
+        if (tuning.fx.decals) bestD.addBlood(best, sp, (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3) * 0.8);
+        return true;
+      }
+    }
     if (!hit) return false;
     const owner = this.phys.ownerOf(hit.collider.handle);
     if (!owner) return false;
