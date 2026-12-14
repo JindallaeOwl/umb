@@ -234,6 +234,7 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   su.add(tuning.juice, 'popTime', 0.3, 2, 0.05).name('juice popTime');
   su.add(tuning.juice, 'fizz', 0, 20, 1).name('juice fizz');
   su.add(tuning.juice, 'popShake', 0, 2, 0.1).name('juice popShake');
+  su.add(tuning.juice, 'crackGap', 0, 1.5, 0.05).name('juice crackGap');
   su.add(tuning.juice, 'squeezeOut', 0, 1.2, 0.05).name('juice squeezeOut');
   su.add(tuning.juice, 'endSquash', 0, 0.6, 0.05).name('juice endSquash');
   su.add(tuning.juice, 'wrinkle', 0, 0.7, 0.05).name('juice wrinkle');

@@ -9,11 +9,12 @@ import { tuning } from '../debug/tuning';
 //   thud: 몸이 벽·바닥에 부딪힘 / slam: 세게 부딪힐 때 겹치는 '쾅' / boom: 아주 셀 때 겹치는 폭발 '콰앙'
 //   crash: 나무 부서짐 / whoosh: 가볍게 휘두름 / swing: 묵직하게 휘두름
 //   pop: 카툰 '뿅'(벽 메워짐·허수아비 다시 서기) / grab: 옷 움켜쥠 / ding: 퍼펙트 타이밍 / fly: 날아갈 때 (없으면 swing을 음높이 올려 쓴다)
+//   canhiss: 쥬스 캔 틈새로 김 새는 '칙' / canclick: 따개 열리는 '딸깍' / canclack: 따개가 뚜껑에 떨어지는 '탁'
 //   차지 소리는 녹음 없이 합성한다(chargeStart 참고)
 // 출처는 src/assets/sfx/CREDITS.txt
 const FILES = import.meta.glob('../assets/sfx/*/*.{ogg,mp3,wav}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 export type SfxEvent =
-  | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly' | 'pop';
+  | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly' | 'pop' | 'canhiss' | 'canclick' | 'canclack';
 
 const smooth = (a: number, b: number, x: number) => {
   const k = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -482,6 +483,8 @@ export class Sfx {
   canOpen() {
     const ctx = this.ready();
     if (!ctx) return;
+    // 녹음('딸깍' + 치익)이 있으면 그걸로. 없으면 아래 합성음
+    if (this.sample('canclick', 0.8)) return;
     const t = ctx.currentTime;
     // 딱: 금속 판이 꺾이는 짧고 단단한 소리
     this.chain(this.noiseSrc(ctx, t, 0.05), this.filter(ctx, 'bandpass', 3200, 2.2), this.env(ctx, 0.75, 0.001, 0.025, t), this.master);
@@ -501,6 +504,24 @@ export class Sfx {
       const at = t + 0.06 + Math.random() * 0.45;
       this.chain(this.noiseSrc(ctx, at, 0.02), this.filter(ctx, 'bandpass', rand(3500, 6500), 6), this.env(ctx, rand(0.05, 0.12), 0.001, 0.01, at), this.master);
     }
+  }
+
+  // 힘줄 때 따개가 살짝 들려 틈새로 김이 새는 '칙'
+  canHiss() {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (this.sample('canhiss', 0.5)) return;
+    const t = ctx.currentTime;
+    this.chain(this.noiseSrc(ctx, t, 0.25), this.filter(ctx, 'bandpass', 6500, 1), this.env(ctx, 0.2, 0.005, 0.18, t), this.master);
+  }
+
+  // 놓은 따개가 뚜껑 위로 떨어지는 '탁'
+  canClack() {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (this.sample('canclack', 0.45, 0.95)) return;
+    const t = ctx.currentTime;
+    this.chain(this.noiseSrc(ctx, t, 0.03), this.filter(ctx, 'bandpass', 2600, 3), this.env(ctx, 0.3, 0.001, 0.02, t), this.master);
   }
 
   // 꿀꺽: 목으로 넘어가는 낮은 '꿀' + 짧게 올라가는 '꺽'

@@ -7,7 +7,7 @@ import type { CameraFX } from '../fx/shake';
 import type { Player } from './controller';
 import { toonMesh, toonMat, addOutline } from '../render/toon';
 import { tuning } from '../debug/tuning';
-import { clamp, rand } from '../core/pool';
+import { clamp, damp, rand } from '../core/pool';
 
 // 갤릭서 쥬스 캔: 1 키로 꺼냄 → 우클릭 한 번에 뚜껑 '딱' → 우클릭 꾹 눌러 꿀꺽꿀꺽 → 다 마시면 빠직 찌그러뜨려 뒤로 휙 → 기운이 돎
 // 개수는 일단 무한. 집어넣어도 딴 상태·마신 양은 그대로 기억한다
@@ -42,7 +42,94 @@ const TOSS_RELEASE = 0.62;
 const POP_HOOK = 0.34;
 const POP_SNAP = 0.68;
 const POP_AWAY = 0.84;
-const FIZZ = 20; // 탄산 물보라 방울 풀
+// 따개 고리가 있는 쪽(캔 기준 z). 구멍은 반대편 → 고리는 먼 쪽, 구멍은 플레이어(입) 쪽
+const TAB_DIR = -1;
+const HOLE_R = 0.0106; // 딴 구멍 반지름(가로). 세로(고리 쪽 방향)는 HOLE_Z배
+const HOLE_Z = 1.2;
+const LID_Y = 0.1252 - HALF; // 스코어 판 자리 높이(뚜껑 윗면 0.125보다 0.2mm 위)
+const GROOVE_Y = 0.1251 - HALF; // 따개·구멍 둘레 홈 띠 높이(뚜껑 윗면 0.1mm 위)
+const LID_COLOR = 0xe2cf96; // 캔 셰이더의 uLid와 같은 색
+// 스코어 판(따지는 쇠판): 반지름 비율(HOLE_R 기준 타원)과 높이(m). 가운데가 살짝 볼록하고 가장자리는 홈으로 내려간다
+const SCORE_PANEL: [number, number][] = [[0, 0.001], [0.5, 0.0009], [0.78, 0.0007], [0.91, 0.00035], [0.98, 0.00004]];
+// 판 둘레의 홈 바깥벽과 얕은 턱(움직이지 않음). 바깥 끝은 뚜껑 면에 닿는다
+const SCORE_RIM: [number, number][] = [[0.99, 0.00002], [1.05, 0.0009], [1.13, 0.00025], [1.22, -0.00015]];
+const PANEL_CRACK = 0.035; // 칙: 판이 경첩(따개 쪽) 기준으로 내려앉는 각도
+const PANEL_ROLL = 0.06; // 칙: 왼쪽이 더 내려앉게 기울임 → 왼쪽·플레이어 쪽 가장자리에 까만 틈
+const PANEL_IN = 1.4; // 딸깍: 캔 안으로 꺾여 들어간 각도(여기까지 가면 숨김)
+
+// 따개·구멍 둘레 홈: 둘 다 감싸는 길쭉한 타원 띠. 뚜껑은 몸통과 한 덩어리라 실제로 파면 가려 안 보이므로
+// 위치는 뚜껑 위 0.1mm로 평평하게 두고 법선만 깊이 GROOVE_D의 U자 홈처럼 꺾는다(툰 명암은 법선으로만 정해짐)
+const GROOVE = { a: 0.019, b: 0.029, zc: 0.001 * -TAB_DIR, w: 0.0013, d: 0.0008 }; // 반폭(x)·반길이(z)·가운데·홈 반폭·깊이
+function grooveGeometry() {
+  const SEG = 72;
+  const ACROSS = [-1, -0.6, -0.25, 0, 0.25, 0.6, 1];
+  const { a, b, zc, w, d } = GROOVE;
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i < SEG; i++) {
+    const t = (i / SEG) * Math.PI * 2;
+    const px = a * Math.cos(t);
+    const pz = zc + b * Math.sin(t);
+    let nx = Math.cos(t) / a;
+    let nz = Math.sin(t) / b;
+    const l = Math.hypot(nx, nz);
+    nx /= l;
+    nz /= l;
+    for (const k of ACROSS) {
+      pos.push(px + nx * k * w, 0, pz + nz * k * w);
+      const slope = (2 * d * k) / w; // h = -d(1 - k²) 의 기울기
+      const n = new THREE.Vector3(-slope * nx, 1, -slope * nz).normalize();
+      nrm.push(n.x, n.y, n.z);
+    }
+  }
+  const C = ACROSS.length;
+  for (let i = 0; i < SEG; i++) {
+    const i2 = (i + 1) % SEG;
+    for (let j = 0; j < C - 1; j++) {
+      const p0 = i * C + j;
+      const p1 = i2 * C + j;
+      idx.push(p0, p1, p0 + 1, p1, p1 + 1, p0 + 1); // 윗면이 앞면
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+function scoreGeometry(prof: [number, number][]) {
+  const SEG = 28;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (const [r, h] of prof) {
+    for (let i = 0; i < SEG; i++) {
+      const a = (i / SEG) * Math.PI * 2;
+      pos.push(Math.cos(a) * r * HOLE_R, h, Math.sin(a) * r * HOLE_R * HOLE_Z);
+    }
+  }
+  for (let j = 0; j < prof.length - 1; j++) {
+    for (let i = 0; i < SEG; i++) {
+      const a = j * SEG + i;
+      const b = j * SEG + ((i + 1) % SEG);
+      idx.push(a, b, a + SEG, b, b + SEG, a + SEG); // 윗면이 앞면
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+const JET_A = Math.PI + 0.25; // 김이 나오는 자리(금의 왼쪽 끝 근처)
+const FIZZ = 32; // 탄산 물보라 방울 풀: 앞 20개는 딱 할 때 물보라, 뒤 12개는 틈새로 뿜는 김
+const JET0 = 20;
+// 힘주다 따개가 살짝 들려 틈새로 김이 '칙' 새는 때(길이 비율), 놓은 따개가 떨어지기 시작하는 때, 다 떨어져 누운 각도
+const POP_CRACK = 0.53;
+const JET_T = 0.06; // 김은 아주 짧게 '칙'
+const TAB_DROP = 0.74;
+const TAB_REST = 0.2;
 const SQUEEZE: Key = { ...HOLD_CAN, c: 1.3 };
 // 화면 아래(꺼내고 넣을 때 지나는 자리)
 const OFF: Key = { t: 0.45, p: [-0.22, -0.62, -0.4], r: [0.6, -0.1, Math.PI / 2], c: GRIP, hold: true };
@@ -53,11 +140,15 @@ const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _p = new THREE.Vector3();
+const _Y = new THREE.Vector3(0, 1, 0);
+const _sc = new THREE.Vector3();
 
 // 몸통 무늬: 원통 둘레 좌표(호 길이, 높이)에 번개·주먹을 거리 함수로 그린다 → 해상도 없이 또렷한 선
+const canCrushed = { value: 0 };
 const CAN_GLSL = /* glsl */ `
   varying vec3 vCan;
   uniform vec3 uRed, uGold, uLid, uInk, uCream;
+  uniform float uCrushed; // 1 = 찌그러지는 중: 얹어 둔 구멍·홈 조각 대신 여기서 칠한다
   const vec2 BOLT[7] = vec2[7](
     vec2(-0.0066, 0.0198), vec2(0.0099, 0.0198), vec2(0.0022, 0.0033), vec2(0.0121, 0.0033),
     vec2(-0.0088, -0.022), vec2(-0.0011, -0.0033), vec2(-0.011, -0.0033)
@@ -160,7 +251,18 @@ const CAN_GLSL = /* glsl */ `
   vec3 canColor(vec3 p) {
     float y = p.y + ${HALF.toFixed(3)};
     float r = length(p.xz);
-    if (y > 0.1245 && r < 0.034) return uLid; // 윗면만(찌그러져 안으로 들어간 옆면은 아님)
+    if (y > 0.1245 && r < 0.034) {
+      if (uCrushed < 0.5) return uLid;
+      // 찌그러질 땐 뚜껑을 따라 구겨지게 구멍·홈을 직접 칠한다(얹은 조각은 평평해서 떠 보였음)
+      vec2 hq = vec2(p.x / ${(HOLE_R * 0.97).toFixed(5)}, (p.z - ${(-0.012 * TAB_DIR).toFixed(5)}) / ${(HOLE_R * 0.97 * HOLE_Z).toFixed(5)});
+      float hd = (length(hq) - 1.0) * ${(HOLE_R * 0.97).toFixed(5)};
+      float ha = max(fwidth(hd), 1e-5);
+      vec2 gq = vec2(p.x / ${(GROOVE.a).toFixed(5)}, (p.z - ${(GROOVE.zc).toFixed(5)}) / ${(GROOVE.b).toFixed(5)});
+      float gd = abs((length(gq) - 1.0) * ${(GROOVE.a).toFixed(5)}) - 0.0006;
+      float ga = max(fwidth(gd), 1e-5);
+      vec3 lc = mix(uLid * 0.78, uLid, smoothstep(-ga, ga, gd));
+      return mix(vec3(0.165, 0.043, 0.055), lc, smoothstep(-ha, ha, hd));
+    }
     float aa = max(fwidth(y), 1e-5);
     // 위아래 테 + 가는 금색 줄
     float gold = max(1.0 - smoothstep(0.012 - aa, 0.012 + aa, y), smoothstep(0.112 - aa, 0.112 + aa, y));
@@ -182,10 +284,11 @@ function canMaterial() {
   const col = (h: number) => ({ value: new THREE.Color(h) });
   const u = { uRed: col(0xe3202a), uGold: col(0xffc22e), uLid: col(0xe2cf96), uInk: col(0x15151a), uCream: col(0xfff8ea) };
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u);
+    Object.assign(sh.uniforms, u, { uCrushed: canCrushed });
+    // 무늬는 찌그러지기 전 원래 좌표(rest)로 칠한다 → 찌그러져도 무늬가 표면에 붙어 같이 구겨진다
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCan;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCan = position;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCan;\nattribute vec3 rest;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCan = rest;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\n' + CAN_GLSL)
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = canColor(vCan);');
@@ -247,6 +350,16 @@ export class JuiceCan {
   private gulped = 0;
   private popT = -1; // 뚜껑 따는 중
   private tabAngle = 0; // 따개 들린 각도
+  private tabVel = 0; // 놓은 따개가 떨어지는 속도
+  private clacked = false;
+  private cracked = false; // 힘줘서 스코어 판이 살짝 내려앉음(칙)
+  private readonly lidHole = new THREE.Group(); // 구멍·스코어 판 묶음(찌그러질 때 같이 끌려감)
+  private readonly panelPivot = new THREE.Group(); // 스코어 판 경첩(따개 쪽 가장자리)
+  private panelAng = 0;
+  private readonly groove: THREE.Mesh;
+  private panelRoll = 0;
+  private jetT = -1; // 틈새로 김 뿜는 중(초)
+  private jetI = 0;
   private readonly popHold: Key = { ...HOLD_CAN, p: [...HOLD_CAN.p] }; // 따는 동안 왼손(힘주면 딸려 올라감)
   private readonly fizz: THREE.InstancedMesh;
   private readonly fz = Array.from({ length: FIZZ }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), age: 1, life: 1, size: 0 }));
@@ -288,6 +401,7 @@ export class JuiceCan {
     bp.setUsage(THREE.DynamicDrawUsage);
     op.setUsage(THREE.DynamicDrawUsage);
     this.base = (bp.array as Float32Array).slice();
+    this.body.geometry.setAttribute('rest', new THREE.BufferAttribute(this.base.slice(), 3));
     // 외곽선은 이음매 꼭짓점을 합친 따로 된 지오메트리 → 같은 자리 몸통 꼭짓점을 미리 짝지어 둔다
     this.outlineMap = new Int32Array(op.count);
     const key = (x: number, y: number, z: number) => `${Math.round(x * 1e5)},${Math.round(y * 1e5)},${Math.round(z * 1e5)}`;
@@ -316,15 +430,32 @@ export class JuiceCan {
     // 따개: 납작한 고리. 꼭지(가운데) 기준으로 들린다
     const ring = new THREE.TorusGeometry(0.0105, 0.0032, 6, 18).rotateX(Math.PI / 2).scale(1, 0.6, 1.25);
     const tab = toonMesh(ring, 0xd8d2c4, { outline: OUTLINE * 0.6, cast: false, receive: false });
-    tab.position.set(0, 0.0015, 0.011);
+    tab.position.set(0, 0.0015, 0.011 * TAB_DIR);
     this.ring = tab;
     this.tabPivot.add(tab);
     this.tabPivot.position.set(0, 0.126 - HALF, 0);
     this.can.add(this.tabPivot);
-    // 딴 구멍: 따개 반대편의 까만 물방울 모양
-    this.hole = new THREE.Mesh(new THREE.CircleGeometry(0.0085, 18).rotateX(-Math.PI / 2).scale(1, 1, 1.4), new THREE.MeshBasicMaterial({ color: 0x2a0b0e }));
-    this.hole.position.set(0, 0.1256 - HALF, -0.014);
-    this.can.add(this.hole);
+    // 딴 구멍 자리: 따개 반대편. 바깥 끝이 뚜껑 가장자리(반지름 3.3cm)에서 8mm 넘게 안쪽에 오게
+    // (가까이 가면 비스듬히 볼 때 테두리를 넘어 삐져나와 보였음)
+    this.lidHole.position.set(0, LID_Y, -0.012 * TAB_DIR);
+    this.can.add(this.lidHole);
+    // 까만 속: 스코어 판보다 조금 작고 낮게. 판이 내려앉아 이보다 낮아진 곳만 까맣게 드러난다
+    this.hole = new THREE.Mesh(new THREE.CircleGeometry(HOLE_R * 0.97, 24).rotateX(-Math.PI / 2).scale(1, 1, HOLE_Z), new THREE.MeshBasicMaterial({ color: 0x2a0b0e }));
+    this.hole.position.y = -0.0001;
+    this.lidHole.add(this.hole);
+    // 스코어 판 + 둘레 홈·턱. 캔 몸통처럼 그라디언트 맵 없는 툰(뚜껑과 같은 명암)
+    const lidMat = new THREE.MeshToonMaterial({ color: LID_COLOR });
+    this.lidHole.add(new THREE.Mesh(scoreGeometry(SCORE_RIM), lidMat));
+    const hinge = TAB_DIR * HOLE_R * HOLE_Z;
+    this.panelPivot.position.z = hinge;
+    const panel = new THREE.Mesh(scoreGeometry(SCORE_PANEL), lidMat);
+    panel.position.z = -hinge;
+    this.panelPivot.add(panel);
+    this.lidHole.add(this.panelPivot);
+    // 따개·구멍 둘레 홈
+    this.groove = new THREE.Mesh(grooveGeometry(), lidMat);
+    this.groove.position.y = GROOVE_Y;
+    this.can.add(this.groove);
     this.top.position.set(0, HALF, 0);
     this.can.add(this.top);
     this.attach();
@@ -343,7 +474,10 @@ export class JuiceCan {
     this.undent();
     this.squeezing = false;
     c.visible = false;
-    this.tabAngle = this.opened ? 0.85 : 0;
+    this.tabAngle = this.opened ? TAB_REST : 0;
+    this.tabVel = 0;
+    this.panelAng = this.opened ? PANEL_IN : 0;
+    this.panelRoll = 0;
     this.syncLid();
   }
 
@@ -361,11 +495,17 @@ export class JuiceCan {
   private placeLid(lx: number, lz: number, sr: number, sy: number) {
     this.tabPivot.position.set(lx, (0.126 - HALF) * sy, lz);
     this.tabPivot.scale.setScalar(sr);
-    this.hole.position.set(lx, (0.1256 - HALF) * sy, lz - 0.014 * sr);
-    this.hole.scale.setScalar(sr);
+    this.lidHole.position.set(lx, (LID_Y + HALF) * sy - HALF, lz - 0.012 * TAB_DIR * sr);
+    this.groove.position.set(lx, (GROOVE_Y + HALF) * sy - HALF, lz);
+    this.groove.scale.setScalar(sr);
+    this.lidHole.scale.setScalar(sr);
   }
 
   private syncDents() {
+    // 찌그러지면 평평하게 얹은 구멍·쇠판·홈 조각은 숨기고 캔 셰이더가 뚜껑에 직접 칠한다
+    canCrushed.value = this.dented ? 1 : 0;
+    this.lidHole.visible = !this.dented;
+    this.groove.visible = !this.dented;
     const bp = this.body.geometry.getAttribute('position') as THREE.BufferAttribute;
     const op = this.outlineGeo.getAttribute('position') as THREE.BufferAttribute;
     const b = bp.array as Float32Array;
@@ -643,14 +783,17 @@ export class JuiceCan {
   }
 
   private syncLid() {
-    this.hole.visible = this.opened;
-    this.tabPivot.rotation.x = -this.tabAngle;
+    this.hole.visible = this.opened || this.cracked;
+    this.panelPivot.visible = this.panelAng < PANEL_IN - 0.01;
+    this.panelPivot.rotation.set(this.panelAng * -TAB_DIR, 0, this.panelRoll);
+    this.tabPivot.rotation.x = -this.tabAngle * TAB_DIR;
   }
 
   reset() {
     this.d.hands.leftPose = null;
     this.state = 'off';
     this.opened = false;
+    this.cracked = false;
     this.progress = 0;
     this.gulped = 0;
     this.popT = this.tossT = this.crushT = -1;
@@ -712,8 +855,15 @@ export class JuiceCan {
         jl.x += rand(-1, 1) * a * 0.6;
         jl.y += rand(-1, 1) * a * 0.6;
       }
+      if (was < POP_CRACK * D && this.popT >= POP_CRACK * D) {
+        // 칙: 따개가 살짝 들려 틈새로 김이 스프레이처럼 뿜어진다
+        this.cracked = true;
+        sfx.canHiss();
+        this.jetT = 0;
+        this.bounceV += 0.8;
+      }
       if (was < POP_SNAP * D && this.popT >= POP_SNAP * D) {
-        // 딱: 따개가 휙 들리고, 캔·왼손은 툭 내려앉고, 구멍에서 탄산이 치익
+        // 딸깍: 따개가 휙 들리고, 캔·왼손은 툭 내려앉고, 구멍에서 탄산이 치익
         this.opened = true;
         sfx.canOpen();
         this.bounceV += 2.6;
@@ -784,6 +934,7 @@ export class JuiceCan {
     const { hands } = this.d;
     const D = tuning.juice.popTime;
     this.popT = 0;
+    this.cracked = false;
     // 따는 동안 시점을 돌려도 손목이 안 꺾이고, 오른손은 캔 든 왼손이 HOLD_CAN에서 벗어난 만큼(점프 출렁임·힘줄 때 들림) 따라간다
     hands.steady = HOLD_CAN;
     this.popHold.p[1] = HOLD_CAN.p[1];
@@ -804,7 +955,7 @@ export class JuiceCan {
       const p = target.clone().sub(tip);
       return { t, p: [p.x, p.y, p.z], r, c: cf[1], cf, w, hold };
     };
-    const at = (k: number, dx = 0, dz = 0) => ring.clone().addScaledVector(up, k).add(new THREE.Vector3(dx, 0, dz));
+    const at = (k: number, dx = 0, dz = 0) => ring.clone().addScaledVector(up, k).add(new THREE.Vector3(dx, 0, dz * TAB_DIR)); // dz: + = 고리 바깥쪽
     // 장갑이 커서 손가락을 갈고리로 굽히면 손바닥이 따개보다 한참 위로 뜬다 → 손은 따개 높이에서 캔 오른쪽 옆에 두고,
     // 손끝이 왼쪽을 보게 엎은 채 손가락을 위로 들어 아치처럼 넘겨 굽혀 따개에 건다(엄지·검지 쪽이 앞, 엄지 쪽을 내려 캔 옆면에)
     const r0: [number, number, number] = [0.55, 1.45, 0.45];
@@ -831,7 +982,7 @@ export class JuiceCan {
     const at = this.hole.getWorldPosition(_p);
     rig.worldToLocal(at);
     const up = _v.set(0, 1, 0).transformDirection(this.can.matrixWorld);
-    const n = Math.min(FIZZ, Math.round(tuning.juice.fizz));
+    const n = Math.min(JET0, Math.round(tuning.juice.fizz));
     for (let i = 0; i < n; i++) {
       const f = this.fz[i];
       const big = i < 3;
@@ -843,23 +994,85 @@ export class JuiceCan {
     }
   }
 
-  // 따는 동안 따개가 검지 끝을 따라 들린다(걸기 전엔 그대로, 힘줄 땐 조금만, 딱 하면 끝까지). 다 따면 살짝 내려앉음
+  // 따는 동안 따개가 검지 끝을 따라 들린다(걸기 전엔 그대로, 힘줄 땐 조금만 — 틈새가 나면 조금 더, 딸깍 하면 끝까지)
+  // 검지가 놓으면 뚜껑 위로 툭 떨어져 '탁' 하고 작게 한 번 튄 뒤 눕는다(세워 두면 마실 때 구멍을 가렸음)
   private followTab(dt: number) {
     const D = tuning.juice.popTime;
     const u = this.popT >= 0 ? this.popT / D : 2;
-    if (u >= POP_HOOK && u < POP_AWAY) {
+    if (u >= POP_HOOK && u < TAB_DROP) {
       const hand = this.d.hands.right;
       hand.root.updateWorldMatrix(true, true);
       const b = hand.fingers[0].bender;
       b.center(b.len + b.radiusAt(b.len) * 0.9, _a).applyMatrix4(b.mesh.matrixWorld);
       this.tabPivot.parent!.updateWorldMatrix(true, false);
       this.tabPivot.parent!.worldToLocal(_a).sub(this.tabPivot.position);
-      const ang = Math.atan2(_a.y - 0.0015, Math.max(0.004, _a.z));
-      const cap = u < POP_SNAP ? 0.22 : 1.5;
+      const ang = Math.atan2(_a.y - 0.0015, Math.max(0.004, _a.z * TAB_DIR));
+      const cap = u < POP_CRACK ? 0.1 : u < POP_SNAP ? 0.22 : 1.5;
       this.tabAngle = Math.max(this.tabAngle, clamp(ang, 0, cap));
+      this.tabVel = -2.5;
+      this.clacked = false;
     } else if (this.opened) {
-      this.tabAngle += (1.3 - this.tabAngle) * (1 - Math.exp(-dt * 14));
+      this.tabVel -= 110 * dt;
+      this.tabAngle += this.tabVel * dt;
+      if (this.tabAngle <= TAB_REST) {
+        this.tabAngle = TAB_REST;
+        if (this.tabVel < -3) {
+          if (!this.clacked) {
+            this.clacked = true;
+            this.d.sfx.canClack();
+            this.bounceV += 0.6;
+          }
+          this.tabVel = -this.tabVel * 0.22;
+        } else this.tabVel = 0;
+      }
     } else this.tabAngle = 0;
+  }
+
+  // 벌어진 금(구멍 바깥 끝)에서 김이 뚜껑에서 15°쯤 눕힌 각도로 바깥을 향해 가늘고 날카롭게 '칙' 뿜어진다
+  private updateJet(dt: number) {
+    if (this.jetT < 0) return;
+    this.jetT += dt;
+    if (this.jetT > JET_T) {
+      this.jetT = -1;
+      return;
+    }
+    const m = this.can.matrixWorld;
+    const rig = this.d.hands.rig;
+    const at = _p.copy(this.lidHole.position);
+    at.y += 0.0003;
+    const ca = Math.cos(JET_A);
+    const sa = -Math.sin(JET_A);
+    at.x += HOLE_R * ca * this.lidHole.scale.x;
+    at.z += HOLE_R * HOLE_Z * sa * this.lidHole.scale.z;
+    at.applyMatrix4(m);
+    rig.worldToLocal(at);
+    const k = 1 - this.jetT / JET_T; // 처음이 가장 세다
+    for (let n = 0; n < 3; n++) {
+      const f = this.fz[JET0 + (this.jetI++ % (FIZZ - JET0))];
+      const yaw = rand(-0.16, 0.16);
+      const pitch = rand(0.2, 0.32); // 약 15°
+      // 금에서 바깥(테두리에 수직)으로, 좌우로 조금 퍼지게
+      const dx = ca * Math.cos(yaw) - sa * Math.sin(yaw);
+      const dz = ca * Math.sin(yaw) + sa * Math.cos(yaw);
+      f.v.set(dx * Math.cos(pitch), Math.sin(pitch), dz * Math.cos(pitch)).transformDirection(m);
+      f.v.multiplyScalar(rand(1.2, 1.8) * (0.6 + k * 0.4));
+      f.p.copy(at);
+      f.age = 0;
+      f.life = rand(0.05, 0.09);
+      f.size = rand(0.0007, 0.0013) * (0.7 + k * 0.4);
+    }
+  }
+
+  // 스코어 판: 칙 하면 살짝 내려앉고(왼쪽이 더), 딸깍 하면 따개 쪽 경첩으로 캔 안에 쑥 꺾여 들어가 사라진다
+  private updatePanel(dt: number) {
+    if (this.opened) {
+      this.panelAng = Math.min(PANEL_IN, this.panelAng + dt * 30);
+      this.panelRoll = damp(this.panelRoll, 0, 20, dt);
+    } else {
+      const g = tuning.juice.crackGap;
+      this.panelAng = damp(this.panelAng, this.cracked ? PANEL_CRACK * g : 0, 40, dt);
+      this.panelRoll = damp(this.panelRoll, this.cracked ? PANEL_ROLL * g : 0, 40, dt);
+    }
   }
 
   private updateFizz(dt: number) {
@@ -873,7 +1086,11 @@ export class JuiceCan {
       const k = clamp(f.age / f.life, 0, 1);
       // 뿅 부풀었다가 오므라들며 사라짐
       const s = f.size * Math.min(1, k * 8) * (1 - k * k);
-      this.fizz.setMatrixAt(i, _m4.makeScale(s, s, s).setPosition(f.p));
+      if (i >= JET0) {
+        // 김 줄기: 날아가는 방향으로 길쭉하게(날카로운 스프레이)
+        _q.setFromUnitVectors(_Y, _a.copy(f.v).normalize());
+        this.fizz.setMatrixAt(i, _m4.compose(f.p, _q, _sc.set(s, s * 7, s)));
+      } else this.fizz.setMatrixAt(i, _m4.makeScale(s, s, s).setPosition(f.p));
     }
     this.fizz.instanceMatrix.needsUpdate = true;
   }
@@ -965,6 +1182,8 @@ export class JuiceCan {
     this.bounceV += (-this.bounce * 260 - this.bounceV * 12) * dt;
     this.bounce = clamp(this.bounce + this.bounceV * dt, -0.4, 0.4);
     this.followTab(dt);
+    this.updatePanel(dt);
+    this.updateJet(dt);
     this.syncLid();
     this.updateFizz(dt);
 
@@ -974,11 +1193,11 @@ export class JuiceCan {
     this.gripLimit();
     if (this.squeezing) {
       this.crushT += dt;
-      // 버티는 동안 손이 덜덜 떨린다
+      // 버티는 동안 손이 덜덜 떨린다(캔 딸 때 오른손 떨림 popShake 0.7의 가장 센 순간과 같은 세기)
       if (this.crushT < 0.1) {
         const jig = this.d.hands.left.jigVel;
-        jig.x += rand(-1, 1) * 0.25;
-        jig.y += rand(-1, 1) * 0.25;
+        jig.x += rand(-1, 1) * 0.126;
+        jig.y += rand(-1, 1) * 0.126;
       }
       this.gatherHand();
       this.dent();
