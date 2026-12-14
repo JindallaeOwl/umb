@@ -21,6 +21,7 @@ export class Loop {
   private slowLeft = 0;
   private slowScale = 1;
   private pendingSlow: { scale: number; time: number } | null = null;
+  timeScale = 1; // 개발용 전체 느리게 보기(디버그 패널 fx.timeScale, 개발 모드 T 키)
 
   constructor(private handlers: LoopHandlers) {}
 
@@ -66,7 +67,7 @@ export class Loop {
         const t = Math.max(0, this.slowLeft) / 0.15;
         scale = this.slowLeft > 0.15 ? this.slowScale : this.slowScale + (1 - this.slowScale) * (1 - Math.min(1, t));
       }
-      simDt = realDt * scale;
+      simDt = realDt * scale * this.timeScale;
     }
     this.acc += simDt;
     let steps = 0;

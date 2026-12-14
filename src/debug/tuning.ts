@@ -22,6 +22,13 @@ export const tuning = {
     mouthX: 0.02, // 마실 때 캔 윗면 자리(손 장면 좌표, 카메라 기준 m)
     mouthY: -0.1,
     mouthZ: -0.3,
+    popTime: 1.0, // 뚜껑 따는 동작 길이(초)
+    fizz: 14, // 딸 때 탄산 물보라 방울 수(최대 20)
+    popShake: 0.2, // 딸 때 버티며 손이 떨리는 세기(0 = 안 떨림, 1 = 처음 만든 세기). 사용자 결정 0.2
+    squeezeOut: 0.6, // 찌그러뜨릴 때 캔이 주먹 양옆으로 밀려 나오며 늘어나는 비율
+    endSquash: 0.2, // 삐져나온 끝이 가늘어지는 정도
+    wrinkle: 0.4, // 쭈글쭈글 주름 깊이
+    flatten: 0.15, // 손바닥 쪽으로 납작하게 눌리는 정도
   },
   super: {
     freeze: 0.34, // 맞는 순간 멈추는 시간(초). 이 동안 흑백 반전 컷이 여러 장 지나간다
@@ -200,6 +207,7 @@ export const tuning = {
     rampMid: 150, // 중간 면
   },
   fx: {
+    timeScale: 1, // 개발용: 게임 전체를 느리게(1 = 보통). 개발 모드에서 T 키로 0.2배 ↔ 1배
     outlines: true, // 모든 외곽선(디버그용 끄기)
     hitstop: true,
     quickHitstop: false, // 그냥 싸대기에도 히트스톱(끄면 멱살 잡고 차지한 싸대기에만)

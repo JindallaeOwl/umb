@@ -21,6 +21,7 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   st.add(stats, 'triangles').listen().disable();
   st.add(stats, 'bodies').listen().disable();
   st.add(stats, 'pixelRatio').listen().disable();
+  gui.add(tuning.fx, 'timeScale', 0.05, 1, 0.05).name('timeScale (T)').listen();
 
   const lk = gui.addFolder('look');
   const L = tuning.look;
@@ -230,6 +231,13 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   su.add(tuning.juice, 'mouthX', -0.3, 0.3, 0.01).name('juice mouthX');
   su.add(tuning.juice, 'mouthY', -0.4, 0.1, 0.01).name('juice mouthY');
   su.add(tuning.juice, 'mouthZ', -0.6, -0.05, 0.01).name('juice mouthZ');
+  su.add(tuning.juice, 'popTime', 0.3, 2, 0.05).name('juice popTime');
+  su.add(tuning.juice, 'fizz', 0, 20, 1).name('juice fizz');
+  su.add(tuning.juice, 'popShake', 0, 2, 0.1).name('juice popShake');
+  su.add(tuning.juice, 'squeezeOut', 0, 1.2, 0.05).name('juice squeezeOut');
+  su.add(tuning.juice, 'endSquash', 0, 0.6, 0.05).name('juice endSquash');
+  su.add(tuning.juice, 'wrinkle', 0, 0.7, 0.05).name('juice wrinkle');
+  su.add(tuning.juice, 'flatten', 0, 0.5, 0.05).name('juice flatten');
   su.add(SU, 'freeze', 0.05, 0.8, 0.01);
   su.add(SU, 'speed', 30, 150, 1);
   su.add(SU, 'fovMul', 0, 4, 0.1);

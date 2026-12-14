@@ -208,6 +208,7 @@ export class Game {
     this.input.onKey.push((code) => {
       if (code === 'Backquote') panel.toggle();
       if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(테스트용: 캔 없이 바로)
+      if (import.meta.env.DEV && code === 'KeyT') tuning.fx.timeScale = tuning.fx.timeScale < 1 ? 1 : 0.2; // 느리게 보기
     });
 
     this.gfx.renderer.info.autoReset = false;
@@ -449,6 +450,7 @@ export class Game {
 
   // ── 렌더 ───────────────────────────────────
   private render(f: FrameInfo) {
+    this.loop.timeScale = tuning.fx.timeScale; // 다음 프레임부터
     const mouse = this.input.takeMouse();
     if (this.input.locked) this.player.look(mouse.x, mouse.y);
     this.lastMouse = mouse;
@@ -480,7 +482,6 @@ export class Game {
       this.lastFov = fov;
     }
 
-    this.juice.update(f.simDt);
     this.hands.update(
       f.simDt,
       f.realDt,
@@ -491,6 +492,7 @@ export class Game {
       this.player.vel,
       this.player.yaw,
     );
+    this.juice.update(f.simDt); // 손 다음에: 찌그러뜨릴 때 이번 프레임 손가락 위치로 캔을 민다
     setOutlines(tuning.fx.outlines);
     this.gfx.applyLook(tuning.look);
     for (const d of this.dummies) {
