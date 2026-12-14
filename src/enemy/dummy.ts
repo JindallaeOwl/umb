@@ -662,6 +662,12 @@ export class Dummy {
     this.state = 'idle';
   }
 
+  // 축 늘어진 몸은 손을 늦게 따라온다: 잡은 자리에서 앞(ff) 쪽으로 얼마나 밀려 있는지(m). 걸어가면 -, 물러서면 +
+  carryLag(ff: THREE.Vector3) {
+    if (this.state !== 'carried') return 0;
+    return (this.carryP.x - this.holdTarget.x) * ff.x + (this.carryP.z - this.holdTarget.z) * ff.z;
+  }
+
   hold(target: THREE.Vector3, faceYaw: number) {
     this.holdTarget.copy(target);
     this.yaw = faceYaw;

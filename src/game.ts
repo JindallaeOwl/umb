@@ -482,6 +482,7 @@ export class Game {
       this.lastFov = fov;
     }
 
+    this.hands.pitch = this.player.pitch;
     this.hands.update(
       f.simDt,
       f.realDt,

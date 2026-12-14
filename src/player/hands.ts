@@ -729,6 +729,26 @@ function puffOutline(u: Puff) {
 }
 const _c = new THREE.Color();
 
+// 잡은 손: 화면에 붙은 손 장면에서 시선을 위아래로 돌린 만큼 반대로 돌려, 세상에 있는 멱살 자리에 머물게 한다
+// (잡은 상대는 가슴 높이에 그대로인데 손만 시선을 따라 올라가면 빈손으로 떠 보였음)
+const _pk: Key = { t: 1, p: [0, 0, 0], r: [0, 0, 0], c: 0 };
+function pitchKey(k: Key, pitch: number, reach = 1): Key {
+  const c = Math.cos(-pitch);
+  const s = Math.sin(-pitch);
+  const [x, y] = k.p;
+  const z = k.p[2] * Math.min(1.3, Math.max(0.55, reach));
+  _pk.p[0] = x;
+  _pk.p[1] = y * c - z * s;
+  _pk.p[2] = y * s + z * c;
+  _pk.r[0] = k.r[0] - pitch;
+  _pk.r[1] = k.r[1];
+  _pk.r[2] = k.r[2];
+  _pk.c = k.c;
+  _pk.cf = k.cf;
+  _pk.w = k.w;
+  return _pk;
+}
+
 // 2차원 감쇠 스프링 한 걸음
 function spring(p: THREE.Vector2, v: THREE.Vector2, tx: number, ty: number, k: number, c: number, dt: number) {
   v.x += ((tx - p.x) * k - v.x * c) * dt;
@@ -789,6 +809,8 @@ export function keyMatrix(k: Key, out: THREE.Matrix4) {
 
 export class Hands {
   readonly rig = new THREE.Object3D();
+  holdReach = 1; // 잡은 상대 몸 앞면까지 거리 ÷ 평소 거리(0.85m). 잡은 팔이 이만큼 줄고 는다
+  pitch = 0; // 시선 위아래(라디안, 위가 +). 잡은 손은 이만큼 반대로 돌려 잡은 상대 자리에 머문다
   readonly right: Hand;
   readonly left: Hand;
   private holding = false;
@@ -965,7 +987,11 @@ export class Hands {
 
   grab() {
     this.holding = true;
-    this.play(this.left, [{ ...GRAB_THRUST, t: 0.5 }, { ...HOLD_L }], 0.2);
+    // 잡는 순간의 시선 높이만큼 돌려 둔다(끝나고 잡은 자세로 넘어갈 때 손이 미끄러지지 않게)
+    const tk = pitchKey(GRAB_THRUST, this.pitch);
+    const thrust: Key = { ...tk, t: 0.5, p: [...tk.p], r: [...tk.r] };
+    const hk = pitchKey(HOLD_L, this.pitch);
+    this.play(this.left, [thrust, { ...hk, p: [...hk.p], r: [...hk.r] }], 0.2);
     this.left.kick(new THREE.Vector3(0.3, 0.2, -1.6));
   }
 
@@ -1068,7 +1094,7 @@ export class Hands {
     );
 
     this.animate(this.right, simDt, this.isCharging ? CHARGE_R : REST_R);
-    this.animate(this.left, simDt, this.leftPose ?? (this.holding ? HOLD_L : REST_L));
+    this.animate(this.left, simDt, this.leftPose ?? (this.holding ? pitchKey(HOLD_L, this.pitch, this.holdReach) : REST_L));
 
     // 차지 중 손 떨림
     if (this.isCharging && !this.right.anim) {

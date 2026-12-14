@@ -12,6 +12,7 @@ import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { tuning } from '../debug/tuning';
 import { lerp } from '../core/pool';
 
+const _ff = new THREE.Vector3();
 const RING = 2 * Math.PI * 30;
 const RELEASE_DUR = 0.26; // 차지 싸대기 휘두르기 길이
 const RELEASE_HIT = 0.05; // 놓은 뒤 손이 얼굴에 닿기까지
@@ -98,6 +99,9 @@ export class SlapSystem {
     // 버둥대던 적이 결국 빠져나간다 (차지 싸대기가 날아가는 중이면 그게 먼저)
     if (this.held && this.held.escapeReady && !this.pending) this.escape();
     this.d.hands.struggle = this.held?.struggle ?? 0;
+    // 잡은 팔 길이: 축 늘어진 몸(carried)은 손을 늦게 따라와, 걸어가면 가까워지고 물러서면 멀어진다 → 그만큼 팔을 줄이고 늘인다
+    // (멀쩡하거나 얼얼한 상대는 잡은 자리에 바로 붙어 있어 거리가 안 변한다)
+    this.d.hands.holdReach = this.held ? (0.85 + this.held.carryLag(this.d.player.flatForward(_ff))) / 0.85 : 1;
 
     // 왼손
     if (input.consumePressed('grab') && !this.held && !this.heldProp) this.tryGrab();
