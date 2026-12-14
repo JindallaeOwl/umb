@@ -108,7 +108,8 @@ export class SlapSystem {
     input.consumeReleased('grab');
     if ((this.held || this.heldProp) && !this.pending && !input.isHeld('grab')) {
       if (this.charging) this.cancelCharge();
-      if (this.held) this.throwHeld();
+      // 상대는 그냥 놓는다(날리는 건 차지 싸대기). 사물은 던진다
+      if (this.held) this.dropHeld();
       else this.throwProp();
     }
 
@@ -407,18 +408,11 @@ export class SlapSystem {
     this.d.cam.addTrauma(0.2);
   }
 
-  private throwHeld() {
+  private dropHeld() {
     const dm = this.held!;
-    const s = tuning.slap;
-    this.aim();
-    const dir = _fwd.clone();
-    dir.y = Math.max(dir.y, -0.05) + s.launchLift;
-    dir.normalize();
-    dm.launch(dir.multiplyScalar(lerp(s.launchSpeedMin, s.launchSpeedMax, s.throwStrength) * 0.75));
-    this.d.sfx.fly(0.4);
     this.held = null;
-    this.d.hands.throwHeld();
-    this.d.sfx.whoosh(0.7);
+    dm.drop();
+    this.d.hands.letGo();
   }
 
   // ── 차지 싸대기 ──────────────────────────

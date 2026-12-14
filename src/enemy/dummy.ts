@@ -694,6 +694,39 @@ export class Dummy {
     }
   }
 
+  // 서 있는 몸이 떨어지다 땅에 닿는 순간: 찌그러지고 휘청(놓았을 때·뿌리치고 빠져나간 뒤 착지)
+  private fallVy = 0;
+  private landBump() {
+    const vy = this.capsule.linvel().y;
+    if (this.fallVy < -1 && vy > this.fallVy * 0.3) {
+      const k = Math.min(1, -this.fallVy / 4);
+      this.squash = Math.max(this.squash, 0.4 + 0.5 * k);
+      this.tiltVel += (this.tilt >= 0 ? 1 : -1) * (2 + 3 * k);
+    }
+    this.fallVy = vy;
+  }
+
+  // 그냥 놓기: 멀쩡하면 그 자리에 서고, 얼얼하면 얼얼한 채로, 축 늘어진 몸은 털썩 떨어져 다시 래그돌
+  drop() {
+    if (this.state === 'carried') {
+      this.parts[TORSO].body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+      this.setState('ragdoll');
+      return;
+    }
+    if (this.state !== 'grabbed') return;
+    this.release();
+    // 놓는 순간 살짝 통 튀었다 내려앉고 몸이 한쪽으로 휘청(뿌리치고 빠져나갈 때보다 작게)
+    this.capsule.setLinvel({ x: 0, y: 1.3, z: 0 }, true);
+    this.tiltVel += (Math.random() < 0.5 ? -1 : 1) * 3;
+    this.squash = Math.max(this.squash, 0.35);
+    this.regrabCooldown = 0.25;
+    if (this.dazedGrab) this.setState('stunned');
+    else {
+      this.setState('idle');
+      this.hideStars();
+    }
+  }
+
   // 뿌리치고 빠져나간다: 잡은 사람 반대쪽으로 튕겨 나간다
   breakFree(away: THREE.Vector3) {
     this.release();
@@ -1022,8 +1055,10 @@ export class Dummy {
         break;
       case 'idle':
         if (this.sinceHit > d.stunDecayDelay) this.stun = Math.max(0, this.stun - dt);
+        this.landBump();
         break;
       case 'stunned':
+        this.landBump();
         if (this.stateTime > d.stunTime) {
           this.stun = 0;
           this.setState('idle');
