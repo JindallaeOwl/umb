@@ -156,6 +156,8 @@ class Group {
   private dv = new THREE.Vector3();
   private outline: THREE.InstancedMesh | null = null;
   onTrail?: (p: THREE.Vector3, speed: number) => void;
+  /** 이번 걸음에 무언가(벽 등)에 닿았나: true면 그 자리에 자국을 남기고 사라진다 */
+  onHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number) => boolean;
 
   constructor(
     scene: THREE.Scene,
@@ -321,6 +323,16 @@ class Group {
         this.vel[k + 1] = vy * cs + (az * vx - ax * vz) * sn + ay * dot;
         this.vel[k + 2] = vz * cs + (ax * vy - ay * vx) * sn + az * dot;
       }
+      if (this.onHit) {
+        this.p.set(this.pos[k], this.pos[k + 1], this.pos[k + 2]);
+        this.dv.set(this.vel[k], this.vel[k + 1], this.vel[k + 2]);
+        if (this.onHit(this.p, this.dv, dt, this.size[i])) {
+          this.life[i] = 0;
+          this.m.makeScale(0, 0, 0);
+          this.mesh.setMatrixAt(i, this.m);
+          continue;
+        }
+      }
       this.pos[k] += this.vel[k] * dt;
       this.pos[k + 1] += this.vel[k + 1] * dt;
       this.pos[k + 2] += this.vel[k + 2] * dt;
@@ -458,7 +470,11 @@ export class Particles {
   private v = new THREE.Vector3();
   private trailOpts: SpawnOpts = { pop: 0.12, drag: 5, low: true };
 
-  constructor(scene: THREE.Scene, onBloodLand: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void) {
+  constructor(
+    scene: THREE.Scene,
+    onBloodLand: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void,
+    onBloodHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number) => boolean,
+  ) {
     this.groups = {
       tooth: new Group(scene, DEFS.tooth),
       spit: new Group(scene, DEFS.spit),
@@ -470,6 +486,7 @@ export class Particles {
       grit: new Group(scene, DEFS.grit),
     };
     this.groups.rubble.onTrail = (p) => this.trailPuff(p, 1);
+    this.groups.blood.onHit = onBloodHit;
   }
 
   // dir 방향 원뿔로 퍼뜨린다

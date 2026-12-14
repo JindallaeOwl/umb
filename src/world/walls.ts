@@ -4,6 +4,7 @@ import { toonVertexMat, regOutline } from '../render/toon';
 import { rand } from '../core/pool';
 import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
+import { WALL_BLOOD_FRAG, WALL_BLOOD_OUT } from '../fx/wallBlood';
 
 // 부서지는 벽: 방 벽 4면을 불규칙한 다각형 조각(보로노이)으로 미리 쪼개 둔다(실시간으로 쪼개지 않음).
 // - 세게 꽂히면 맞은 자리 둘레를 들쭉날쭉한 반경으로 깨뜨려 매번 모양이 다른 구멍이 난다
@@ -201,6 +202,17 @@ export class Walls {
   readonly cells: Cell[] = [];
   private byWall: Cell[][] = [[], [], [], []];
   private tangents: THREE.Vector3[] = [];
+  private bases: THREE.Vector3[] = []; // 벽 중심선(두께 가운데)
+  private inner: number[] = []; // 조각 로컬 z가 방 안쪽이면 +1, 바깥이면 -1
+  readonly half: number;
+  // 벽 핏자국 그림판(game이 넣어 줌)과 색. 셰이더가 조각의 제자리 좌표로 읽는다
+  readonly bloodU = {
+    uBloodTex: { value: null as THREE.Texture | null },
+    uBloodColor: { value: new THREE.Color(0xc41f2a) },
+    uBloodRimColor: { value: new THREE.Color(0x7e0d15) },
+    uBloodDry: { value: new THREE.Color(0xa01a22) },
+    uBloodRim: { value: 0.006 },
+  };
   private groupsPool: Group[] = [];
   private now = 0;
   private data: Float32Array;
@@ -220,6 +232,7 @@ export class Walls {
     scene: THREE.Scene,
     half: number,
   ) {
+    this.half = half;
     const R = rng(7);
     // 벽 4면: [벽 중심선 좌표, 방 안쪽 법선, 벽을 따라가는 방향]
     const defs: [THREE.Vector3, THREE.Vector3, THREE.Vector3][] = [
@@ -233,6 +246,7 @@ export class Walls {
     const nrm: number[] = [];
     const col: number[] = [];
     const cid: number[] = [];
+    const bl: number[] = []; // 핏자국 그림판 좌표(u, v) + 방 안쪽 면이면 1
     const oPos: number[] = [];
     const oNrm: number[] = [];
     const oCid: number[] = [];
@@ -244,6 +258,14 @@ export class Walls {
     defs.forEach(([base, normal, tangent], wall) => {
       this.tangents.push(tangent);
       const normal0 = new THREE.Vector3().crossVectors(tangent, UP); // 조각 로컬 z(벽 두께 방향)
+      this.bases.push(base.clone());
+      const inSign = normal0.dot(normal) > 0 ? 1 : -1;
+      this.inner.push(inSign);
+      const bloodUv = (w: number[], face: number) => [
+        (( w[0] - base.x) * tangent.x + (w[2] - base.z) * tangent.z + half) / (half * 2),
+        (wall * WALL_H + w[1]) / (WALL_H * 4),
+        face,
+      ];
       const quat = new THREE.Quaternion().setFromRotationMatrix(_m.makeBasis(tangent, UP, normal0));
       const span = half * 2;
       const bandPolys = voronoi(-half, half, 0, BAND_H, Math.round(span / BAND_CELL), 1, 0.7, L_FLOOR, L_BAND, R);
@@ -304,6 +326,8 @@ export class Walls {
           const tri = (a: number[], b: number[], d: number[], nn: number[], wa: number[], wb: number[], wd: number[]) => {
             pos.push(...a, ...b, ...d);
             rpos.push(...wa, ...wb, ...wd);
+            const face = nn[2] * inSign > 0.5 ? 1 : 0; // 방 안쪽 앞면에만 피가 묻는다
+            bl.push(...bloodUv(wa, face), ...bloodUv(wb, face), ...bloodUv(wd, face));
             for (let k = 0; k < 3; k++) {
               nrm.push(...nn);
               col.push(c.r, c.g, c.b);
@@ -484,11 +508,22 @@ export class Walls {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setAttribute('cell', new THREE.Float32BufferAttribute(cid, 1));
     geo.setAttribute('restPos', new THREE.Float32BufferAttribute(rpos, 3));
+    geo.setAttribute('blood', new THREE.Float32BufferAttribute(bl, 3));
     const mat = toonVertexMat().clone();
+    const bloodU = this.bloodU;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.cellTex = { value: tex };
+      Object.assign(sh.uniforms, bloodU);
+      sh.fragmentShader = sh.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec3 vBlood;\nuniform sampler2D uBloodTex;\nuniform vec3 uBloodColor;\nuniform vec3 uBloodRimColor;\nuniform vec3 uBloodDry;\nuniform float uBloodRim;',
+        )
+        .replace('#include <color_fragment>', '#include <color_fragment>\n' + WALL_BLOOD_FRAG)
+        .replace('#include <opaque_fragment>', WALL_BLOOD_OUT + '\n#include <opaque_fragment>');
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\n' + glsl + '\nattribute vec3 restPos;')
+        .replace('#include <common>', '#include <common>\n' + glsl + '\nattribute vec3 restPos;\nattribute vec3 blood;\nvarying vec3 vBlood;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvBlood = blood;')
         .replace('#include <beginnormal_vertex>', 'fetchCell();\nvec3 objectNormal = qrot(cellQ, normal);')
         // 제자리에 붙어 있으면(크기 -1) 미리 계산한 월드 좌표 그대로 → 이웃과 틈이 생기지 않는다
         .replace('#include <begin_vertex>', 'vec3 transformed = cellP.w == -1.0 ? restPos : qrot(cellQ, position * abs(cellP.w)) + cellP.xyz;');
@@ -554,6 +589,28 @@ export class Walls {
     outline.castShadow = false;
     outline.receiveShadow = false;
     scene.add(outline);
+  }
+
+  /**
+   * 핏방울이 조각에 닿은 자리 → 벽 핏자국 좌표. 방 안쪽 앞면이 아니면 null.
+   * 날아가는 조각이어도 그 조각의 제자리 기준으로 바꿔서 그림판에 찍는다(조각을 따라 같이 움직임)
+   */
+  bloodHit(id: number, point: THREE.Vector3, normal: THREE.Vector3, vel: THREE.Vector3) {
+    const c = this.cells[id];
+    if (!c) return null;
+    const w = c.wall;
+    _q.copy(c.currQ).invert();
+    const ln = _v.copy(normal).applyQuaternion(_q);
+    if (ln.z * this.inner[w] < 0.7) return null;
+    const lp = _p.copy(point).sub(c.currP).applyQuaternion(_q);
+    lp.applyQuaternion(c.quat).add(c.rest); // 제자리 월드 좌표
+    const t = this.tangents[w];
+    const b = this.bases[w];
+    const u = (lp.x - b.x) * t.x + (lp.z - b.z) * t.z;
+    const y = lp.y;
+    if (Math.abs(u) > this.half || y < 0 || y > WALL_H) return null;
+    const lv = _v.copy(vel).applyQuaternion(_q); // 조각 로컬: x = 벽 따라, y = 위
+    return { wall: w, u, y, du: lv.x, dv: lv.y };
   }
 
   get(id: number) {

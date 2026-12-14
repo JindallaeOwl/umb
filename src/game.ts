@@ -3,7 +3,7 @@ import { Loop, type FrameInfo } from './core/loop';
 import { Input } from './core/input';
 import { clamp, rand } from './core/pool';
 import { Graphics } from './render/renderer';
-import { Physics, type Owner } from './physics/world';
+import { Physics, RAPIER, G, groups, type Owner } from './physics/world';
 import { buildArena, ARENA_HALF } from './world/arena';
 import { Walls, WALL_COLOR, BAND_COLOR, WALL_T, WALL_H } from './world/walls';
 import { Props, type Prop } from './world/props';
@@ -16,6 +16,7 @@ import { SlapSystem } from './player/slap';
 import { CameraFX } from './fx/shake';
 import { Particles } from './fx/particles';
 import { BloodSplats } from './fx/bloodSplats';
+import { WallBlood } from './fx/wallBlood';
 import { SmokeFx } from './fx/smokefx';
 import { Decals } from './fx/decals';
 import { Sfx } from './fx/audio';
@@ -33,6 +34,9 @@ const _clipLo = new THREE.Vector3();
 const _clipHi = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _wallHe = { x: WALL_T / 2, y: 0, z: WALL_T / 2 };
+
+const _bp = new THREE.Vector3();
+const _bn = new THREE.Vector3();
 
 export class Game {
   private gfx: Graphics;
@@ -55,6 +59,7 @@ export class Game {
   private particles!: Particles;
   private smokeFx!: SmokeFx;
   private blood!: BloodSplats;
+  private wallBlood!: WallBlood;
   private decals!: Decals;
   private sfx = new Sfx();
   private impact!: Impact;
@@ -98,9 +103,15 @@ export class Game {
     this.decals = new Decals(scene);
     this.blood = new BloodSplats(scene);
     // 핏방울이 바닥에 떨어지면 하나하나 자국으로 퍼진다(큰 방울일수록 크게)
-    this.particles = new Particles(scene, (p, v, size) => {
-      if (tuning.fx.decals) this.blood.splat(p, (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3), v);
-    });
+    this.wallBlood = new WallBlood(ARENA_HALF * 2, WALL_H);
+    this.walls.bloodU.uBloodTex.value = this.wallBlood.rt.texture;
+    this.particles = new Particles(
+      scene,
+      (p, v, size) => {
+        if (tuning.fx.decals) this.blood.splat(p, (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3), v);
+      },
+      (p, v, dt, size) => this.bloodHit(p, v, dt, size),
+    );
     this.smokeFx = new SmokeFx(this.particles, this.loop);
     this.smokeFx.onPunch = (p) => this.sfx.airPop(p);
     this.walls.onTrail = (p) => this.particles.trailPuff(p, 1.3);
@@ -218,6 +229,24 @@ export class Game {
     this.loop.start();
   }
 
+
+  // 핏방울이 이번 걸음에 벽 조각(붙어 있든 날아가든)에 닿으면 그 자리에 핏자국. 벽 너머로 지나가지 않고 사라진다
+  private bloodRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
+  private bloodHit(p: THREE.Vector3, v: THREE.Vector3, dt: number, size: number) {
+    const sp = v.length();
+    if (sp < 1e-3) return false;
+    const r = this.bloodRay;
+    r.origin = { x: p.x, y: p.y, z: p.z };
+    r.dir = { x: v.x / sp, y: v.y / sp, z: v.z / sp };
+    const hit = this.phys.world.castRayAndGetNormal(r, sp * dt + 0.01, true, undefined, groups(0xffff, G.WALL | G.DEBRIS));
+    if (!hit) return false;
+    const owner = this.phys.ownerOf(hit.collider.handle);
+    if (owner?.kind !== 'wall') return false;
+    const at = _bp.copy(p).addScaledVector(v, hit.timeOfImpact / sp);
+    const b = this.walls.bloodHit(owner.id, at, _bn.set(hit.normal.x, hit.normal.y, hit.normal.z), v);
+    if (b && tuning.fx.decals) this.wallBlood.add(b.wall, b.u, b.y, (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3), b.du, b.dv);
+    return true;
+  }
   private reset() {
     this.slap.reset();
     this.juice.reset();
@@ -230,6 +259,7 @@ export class Game {
     this.smokeFx.clear();
     this.decals.clear();
     this.blood.clear();
+    this.wallBlood.clear();
   }
 
   // ── 고정 스텝 ───────────────────────────────
@@ -504,6 +534,7 @@ export class Game {
     this.walls.render(f.alpha, f.simDt);
     this.smokeFx.update(f.simDt);
     this.blood.update(f.simDt);
+    this.wallBlood.update(f.simDt, this.gfx.renderer);
     this.particles.update(f.simDt);
 
     // 조준점이 맞힐 때 톡 튄다
