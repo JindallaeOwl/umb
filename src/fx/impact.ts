@@ -20,6 +20,7 @@ export interface ImpactInfo {
   dust?: boolean; // 몸을 맞았을 때: 옷에서 먼지가 퍽
   quick?: boolean; // 그냥 싸대기(멱살 잡고 차지한 게 아님): 히트스톱 없이 경쾌하게
   mute?: boolean; // 연출만 하고 소리는 내지 않는다(사물을 칠 때: 따귀 소리 대신 부서지는 소리만)
+  source?: number; // 피를 흘린 인형들(비트: 1 << 인형 id). 제 몸에는 피가 안 묻는다
 }
 
 // 타격 세기 값 하나를 받아 연출 전부를 순서대로 실행한다.
@@ -103,8 +104,10 @@ export class Impact {
       );
       if (bleed > 0) {
         const B = F.bloodAmount;
+        p.setTag('blood', info.source ?? 0);
         p.burst('blood', m, dir, Math.round((2 + bleed * 14) * B), [2, 5 + s * 4], 0.45, [0.5, 1.0], [0.6, 1.3]);
         if (bleed > 0.35) p.burst('blood', m, dir, Math.round((1 + bleed * 3) * B), [1.5, 3.5 + s * 2], 0.5, [0.6, 1.1], [1.6, 2.4]);
+        p.setTag('blood', 0);
       }
     }
     if (info.dust) p.burst('smoke', point, dir.clone().negate().lerp(this.up, 0.3).normalize(), 2 + Math.floor(s * 4), [0.8, 2.5], 0.7, [0.3, 0.5], [0.25, 0.45]);

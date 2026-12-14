@@ -131,6 +131,7 @@ class Group {
   private rot: Float32Array;
   private spin: Float32Array;
   private life: Float32Array;
+  private tag: Int32Array;
   private maxLife: Float32Array;
   private size: Float32Array;
   private popT: Float32Array;
@@ -138,6 +139,8 @@ class Group {
   private trailT: Float32Array; // <0 이면 꼬리 없음
   /** 다음에 뿌리는 것에 연기 꼬리를 달까(burst가 정한다) */
   trailNext = true;
+  /** 다음에 낳는 입자에 붙일 꼬리표(피: 피를 흘린 인형 비트) */
+  tagNext = 0;
   private curl: Float32Array; // 축 xyz + 속도
   private v0: Float32Array; // 처음 속력 (소용돌이는 빠를 때만 돈다)
   private low: Uint8Array;
@@ -157,8 +160,8 @@ class Group {
   private outline: THREE.InstancedMesh | null = null;
   onTrail?: (p: THREE.Vector3, speed: number) => void;
   /** 이번 걸음에 무언가(벽 등)에 닿았나: true면 그 자리에 자국을 남기고 사라진다 */
-  /** age = 태어난 뒤 지난 시간(초) */
-  onHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number, age: number) => boolean;
+  /** age = 태어난 뒤 지난 시간(초), tag = 낳을 때 붙인 꼬리표 */
+  onHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number, age: number, tag: number) => boolean;
 
   constructor(
     scene: THREE.Scene,
@@ -200,6 +203,7 @@ class Group {
     this.rot = new Float32Array(n * 3);
     this.spin = new Float32Array(n * 3);
     this.life = new Float32Array(n);
+    this.tag = new Int32Array(n);
     this.maxLife = new Float32Array(n);
     this.size = new Float32Array(n);
     this.popT = new Float32Array(n);
@@ -266,6 +270,7 @@ class Group {
     }
     this.v0[i] = Math.max(0.01, v.length());
     this.trailT[i] = this.trailNext ? 0 : -1;
+    this.tag[i] = this.tagNext;
     this.low[i] = o?.low ? 1 : 0;
     if (this.aspect) {
       const v = this.def.vary!;
@@ -327,7 +332,7 @@ class Group {
       if (this.onHit) {
         this.p.set(this.pos[k], this.pos[k + 1], this.pos[k + 2]);
         this.dv.set(this.vel[k], this.vel[k + 1], this.vel[k + 2]);
-        if (this.onHit(this.p, this.dv, dt, this.size[i], this.maxLife[i] - this.life[i])) {
+        if (this.onHit(this.p, this.dv, dt, this.size[i], this.maxLife[i] - this.life[i], this.tag[i])) {
           this.life[i] = 0;
           this.m.makeScale(0, 0, 0);
           this.mesh.setMatrixAt(i, this.m);
@@ -474,7 +479,7 @@ export class Particles {
   constructor(
     scene: THREE.Scene,
     onBloodLand: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void,
-    onBloodHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number, age: number) => boolean,
+    onBloodHit?: (p: THREE.Vector3, vel: THREE.Vector3, dt: number, size: number, age: number, tag: number) => boolean,
   ) {
     this.groups = {
       tooth: new Group(scene, DEFS.tooth),
@@ -488,6 +493,11 @@ export class Particles {
     };
     this.groups.rubble.onTrail = (p) => this.trailPuff(p, 1);
     this.groups.blood.onHit = onBloodHit;
+  }
+
+  /** 이 뒤에 낳는 입자에 붙일 꼬리표(다시 0으로 돌려 둘 것) */
+  setTag(kind: ParticleKind, tag: number) {
+    this.groups[kind].tagNext = tag;
   }
 
   // dir 방향 원뿔로 퍼뜨린다

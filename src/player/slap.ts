@@ -203,7 +203,7 @@ export class SlapSystem {
       const at = this.strike(dm, strength, this.swingBack ? -1 : 1, DOWN_REACH);
       const imp = _fwd.clone().addScaledVector(swingDir, 0.6).normalize();
       dm.hitPart(at.part, imp.clone().multiplyScalar(60).setY(25), now);
-      this.d.impact.hit({ strength, point: at.point, dir: imp, kind: 'slap', gore: at.head, mouth: at.mouth, bruise: at.bruise, dust: !at.head, quick: true });
+      this.d.impact.hit({ strength, point: at.point, dir: imp, kind: 'slap', gore: at.head, mouth: at.mouth, bruise: at.bruise, source: 1 << dm.id, dust: !at.head, quick: true });
       this.d.onHit(0.25);
       return;
     }
@@ -213,7 +213,7 @@ export class SlapSystem {
       dm.react(strength, swingDir);
       dm.addStun(s.stunPerSlap);
       dm.knock(_fwd.clone().setY(0).normalize().multiplyScalar(s.quickKnockback).addScaledVector(swingDir, 1.2));
-      this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.7).addScaledVector(_fwd, 0.3).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, bruise: at.bruise, dust: !at.head, quick: true });
+      this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.7).addScaledVector(_fwd, 0.3).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, bruise: at.bruise, source: 1 << dm.id, dust: !at.head, quick: true });
       this.d.onHit(strength);
       return;
     }
@@ -515,7 +515,7 @@ export class SlapSystem {
     const at = this.strike(dm, strength, 1);
     dm.react(strength, swingDir);
     // 히트스톱은 날려 보낼 때(2단·풀차지)만. 잡은 채 살살 때리는 1단은 없이
-    this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.6).addScaledVector(_fwd, 0.4).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, bruise: at.bruise, dust: !at.head, quick: !launch });
+    this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.6).addScaledVector(_fwd, 0.4).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, bruise: at.bruise, source: 1 << dm.id, dust: !at.head, quick: !launch });
     this.d.onHit(strength);
 
     if (!launch) {

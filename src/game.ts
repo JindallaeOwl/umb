@@ -112,7 +112,7 @@ export class Game {
       (p, v, size) => {
         if (tuning.fx.decals) this.blood.splat(p, (0.07 + 0.11 * size) * (0.85 + Math.random() * 0.3), v);
       },
-      (p, v, dt, size, age) => this.bloodHit(p, v, dt, size, age),
+      (p, v, dt, size, age, source) => this.bloodHit(p, v, dt, size, age, source),
     );
     this.smokeFx = new SmokeFx(this.particles, this.loop);
     this.smokeFx.onPunch = (p) => this.sfx.airPop(p);
@@ -234,7 +234,7 @@ export class Game {
 
   // 핏방울이 이번 걸음에 벽 조각(붙어 있든 날아가든)에 닿으면 그 자리에 핏자국. 벽 너머로 지나가지 않고 사라진다
   private bloodRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
-  private bloodHit(p: THREE.Vector3, v: THREE.Vector3, dt: number, size: number, age: number) {
+  private bloodHit(p: THREE.Vector3, v: THREE.Vector3, dt: number, size: number, age: number, source: number) {
     const sp = v.length();
     if (sp < 1e-3) return false;
     const r = this.bloodRay;
@@ -242,14 +242,15 @@ export class Game {
     r.dir = { x: v.x / sp, y: v.y / sp, z: v.z / sp };
     const len = sp * dt + 0.01;
     const hit = this.phys.world.castRayAndGetNormal(r, len, true, undefined, groups(0xffff, G.WALL | G.DEBRIS | G.STATIC | G.PROP | G.DECOR));
-    // 인형 몸: 외형 거리 함수로 찾는다(캡슐보다 몸이 작다). 막 튀어나온 방울은 제 몸(입)에서 출발하니 잠깐 건너뛴다
+    // 인형 몸: 외형 거리 함수로 찾는다(캡슐보다 몸이 작다). 막 튀어나온 방울은 피 낸 인형 몸 속에서 출발할 수 있어 잠깐 건너뛴다
     if (age > 0.08) {
       const dir = _bd.set(v.x / sp, v.y / sp, v.z / sp);
       let best: BodyHit | null = null;
       let bestD: Dummy | null = null;
       const maxT = hit ? hit.timeOfImpact + 0.005 : len;
       for (const d of this.dummies) {
-        if (d.isHeld) continue; // 잡고 때리는 상대에게는 묻히지 않는다(제 피로 너무 많이 묻었음)
+        // 맞은 인형은 제 피가 안 묻는다(맞는 상대 팔·몸에 너무 많이 묻었음). 잡고 있는 상대도 마찬가지
+        if (d.isHeld || source & (1 << d.id)) continue;
         const h = d.bloodLocate(p, dir, maxT);
         if (h && (!best || h.t < best.t)) {
           best = h;
@@ -418,7 +419,7 @@ export class Game {
       o.launch(v.clone().multiplyScalar((d.superFly ? 0.4 : c.chainTransfer) / o.type.launchMul));
       d.setFlightVelocity(v.multiplyScalar(d.superFly ? 1 : c.chainKeep));
       _pt.copy(d.center).add(o.center).multiplyScalar(0.5);
-      this.impact.hit({ strength: clamp(speed / 30, 0, 1), point: _pt.clone(), dir, kind: 'chain', gore: true });
+      this.impact.hit({ strength: clamp(speed / 30, 0, 1), point: _pt.clone(), dir, kind: 'chain', gore: true, source: (1 << d.id) | (1 << o.id) });
       return;
     }
 
