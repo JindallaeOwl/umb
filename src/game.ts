@@ -4,7 +4,7 @@ import { Input } from './core/input';
 import { clamp, rand } from './core/pool';
 import { Graphics } from './render/renderer';
 import { Physics, RAPIER, G, groups, type Owner } from './physics/world';
-import { buildArena, ARENA_HALF, pillarBlood } from './world/arena';
+import { buildArena, ARENA_HALF, pillarBlood, PILLAR_BASE, PILLAR_BASE_H } from './world/arena';
 import { updateSurfaceBlood } from './fx/surfaceBlood';
 import { Walls, WALL_COLOR, BAND_COLOR, WALL_T, WALL_H } from './world/walls';
 import { Props, type Prop } from './world/props';
@@ -18,7 +18,7 @@ import { CameraFX } from './fx/shake';
 import { Particles } from './fx/particles';
 import { BloodSplats } from './fx/bloodSplats';
 import { WallBlood } from './fx/wallBlood';
-import { CornerBlood } from './fx/cornerBlood';
+import { CornerBlood, PillarCorners, wallEdges } from './fx/cornerBlood';
 import { bloodColor, bloodDry } from './fx/bloodShape';
 import { SmokeFx } from './fx/smokefx';
 import { Decals } from './fx/decals';
@@ -65,6 +65,7 @@ export class Game {
   private blood!: BloodSplats;
   private wallBlood!: WallBlood;
   private cornerBlood!: CornerBlood;
+  private pillarCorners!: PillarCorners;
   private decals!: Decals;
   private sfx = new Sfx();
   private impact!: Impact;
@@ -106,11 +107,19 @@ export class Game {
     this.player.onDash = () => this.sfx.dash();
     this.hands = new Hands(this.gfx.handScene);
     this.decals = new Decals(scene);
-    this.blood = new BloodSplats(scene, ARENA_HALF);
+    this.blood = new BloodSplats(scene, ARENA_HALF, PILLAR_BASE);
     // 핏방울이 바닥에 떨어지면 하나하나 자국으로 퍼진다(큰 방울일수록 크게)
     this.wallBlood = new WallBlood(ARENA_HALF * 2, WALL_H);
     this.walls.bloodU.uBloodTex.value = this.wallBlood.rt.texture;
-    this.cornerBlood = new CornerBlood(scene, ARENA_HALF, WALL_H, this.wallBlood.rt.texture, this.blood.rt.texture, this.walls.footSolid);
+    this.cornerBlood = new CornerBlood(
+      scene,
+      wallEdges(ARENA_HALF, this.walls.footSolid),
+      this.wallBlood.rt.texture,
+      new THREE.Vector2(1 / (ARENA_HALF * 2), 1 / (WALL_H * 4)),
+      this.blood.rt.texture,
+      ARENA_HALF,
+    );
+    this.pillarCorners = new PillarCorners(scene, PILLAR_BASE, PILLAR_BASE_H, this.blood.rt.texture, ARENA_HALF);
     this.particles = new Particles(
       scene,
       (p, v, size) => {
@@ -281,8 +290,8 @@ export class Game {
     }
     // 기둥(움직이지 않으니 월드 좌표 그대로). 바닥 등 다른 고정물은 그냥 지나가 바닥 핏자국이 된다
     if (owner.kind === 'static') {
-      if (!owner.pillar) return false;
-      if (paint) pillarBlood.add(at, n, _bd.set(0, -1, 0), v, R);
+      if (owner.pillar === undefined) return false;
+      if (paint) this.pillarCorners.add(owner.pillar, at, n, pillarBlood[owner.pillar].add(at, n, _bd.set(0, -1, 0), v, R));
       return true;
     }
     if (owner.kind === 'prop' || (owner.kind === 'debris' && owner.prop !== undefined)) {
@@ -305,7 +314,8 @@ export class Game {
     this.decals.clear();
     this.blood.clear();
     this.wallBlood.clear();
-    pillarBlood.clear();
+    for (const b of pillarBlood) b.clear();
+    this.pillarCorners.clear();
   }
 
   // ── 고정 스텝 ───────────────────────────────
@@ -584,6 +594,7 @@ export class Game {
     this.blood.update(f.simDt, this.gfx.renderer);
     this.wallBlood.update(f.simDt, this.gfx.renderer);
     this.cornerBlood.update(this.blood.each);
+    this.pillarCorners.update(f.simDt, this.gfx.renderer, this.blood.each);
     updateSurfaceBlood(f.simDt);
     this.particles.update(f.simDt);
 

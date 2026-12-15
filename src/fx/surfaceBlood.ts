@@ -55,8 +55,11 @@ export class BloodSlots {
     const d = this.data;
     d[i * PER].set(pos.x, pos.y, pos.z, R);
     d[i * PER + 1].set(n.x, n.y, n.z, sbShared.uSbTime.value);
-    d[i * PER + 2].set(_ey.x, _ey.y, _ey.z, Math.floor(rand(0, 1000)));
-    d[i * PER + 3].set(bloodFlow(hs, vel.dot(n)), ang, drip, 0);
+    const seed = Math.floor(rand(0, 1000));
+    const flow = bloodFlow(hs, vel.dot(n));
+    d[i * PER + 2].set(_ey.x, _ey.y, _ey.z, seed);
+    d[i * PER + 3].set(flow, ang, drip, 0);
+    return { i, R, drip, ang, flow, seed };
   }
 
   clear() {

@@ -93,13 +93,14 @@ export class WallBlood {
   private dryT = 0;
   private compiled = false;
 
-  /** span = 벽 한 면의 길이(m), wallH = 벽 높이(m). 그림판은 벽 4면을 위아래로 쌓는다 */
+  /** span = 벽 한 면의 길이(m), wallH = 벽 높이(m). 그림판은 rows면을 위아래로 쌓는다 */
   constructor(
     readonly span: number,
     readonly wallH: number,
+    rows = 4,
   ) {
     this.width = span;
-    this.height = wallH * 4;
+    this.height = wallH * rows;
     this.rt = new THREE.WebGLRenderTarget(Math.ceil(span * WB_PPM), Math.ceil(this.height * WB_PPM), {
       type: THREE.HalfFloatType, // 무게를 더해 1을 넘는다
       format: THREE.RGBAFormat,
@@ -151,13 +152,27 @@ export class WallBlood {
     const ang = hs > 0.3 ? Math.atan2(dv, du) : rand(0, Math.PI * 2);
     // 큰 자국일수록 흘러내린다(작은 방울은 그대로)
     const drip = R > 0.09 ? rand(0.25, 0.75) * Math.min(1, (R - 0.09) / 0.12 + 0.4) : 0;
-    this.a.setXYZW(i, this.time, Math.floor(rand(0, 1000)), bloodFlow(hs, into), ang);
-    this.b.setXYZW(i, R, drip, wall * this.wallH, (wall + 1) * this.wallH);
+    this.put(i, wall, u, y, { R, drip, ang, flow: bloodFlow(hs, into), seed: Math.floor(rand(0, 1000)) });
+  }
+
+  /** i번 자리에 모양까지 정해서 찍는다(R 반지름, drip 흘러내림 길이, ang 쏠림 각도) */
+  put(i: number, wall: number, u: number, y: number, s: { R: number; drip: number; ang: number; flow: number; seed: number }) {
+    this.a.setXYZW(i, this.time, s.seed, s.flow, s.ang);
+    this.b.setXYZW(i, s.R, s.drip, wall * this.wallH, (wall + 1) * this.wallH);
     this.c.setXY(i, u + this.span / 2, wall * this.wallH + y);
     this.a.needsUpdate = this.b.needsUpdate = this.c.needsUpdate = true;
     this.list[i].born = this.time;
     this.list[i].wall = wall;
     if (i + 1 > this.mesh.count) this.mesh.count = i + 1;
+    this.dirty = true;
+  }
+
+  /** i번 자국을 지운다 */
+  drop(i: number) {
+    if (this.list[i].born < 0) return;
+    this.list[i].born = -1e6;
+    this.a.setX(i, -1e6);
+    this.a.needsUpdate = true;
     this.dirty = true;
   }
 

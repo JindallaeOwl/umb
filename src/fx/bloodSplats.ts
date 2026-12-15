@@ -74,12 +74,13 @@ const splatFrag = /* glsl */ `
 `;
 
 // 자국 하나가 주변에 더하는 피의 양. 가운데가 가장 많고 반지름 1.15에서 0. r: 양, g: 양 × 마른 정도
-// a: 벽에 가까운 곳만 자국 모양까지의 거리(벽 모서리에 고인 피 cornerBlood.ts가 읽음). 더하지 않고 최댓값으로 합친다
+// a: 벽·기둥 받침에 가까운 곳만 자국 모양까지의 거리(벽 모서리에 고인 피 cornerBlood.ts가 읽음). 더하지 않고 최댓값으로 합친다
 const amountFrag = /* glsl */ `
   ${HEAD}
   uniform float uPool;
   uniform float uGrow;
   uniform float uHalf;
+  uniform vec3 uPillar[2]; // 기둥 받침: x, z, 반폭
   varying vec2 vPool;
   ${BLOOD_SHAPE_GLSL}
   void main() {
@@ -91,8 +92,14 @@ const amountFrag = /* glsl */ `
     float m = max(1.0 - r * r, 0.0);
     float a = m * m * k * uPool;
     float edge = 0.0;
-    vec2 w = abs(vPool * 2.0 - 1.0);
-    if ((1.0 - max(w.x, w.y)) * uHalf < 0.12) {
+    vec2 at = (vPool * 2.0 - 1.0) * uHalf;
+    vec2 w = abs(at);
+    float near = uHalf - max(w.x, w.y);
+    for (int i = 0; i < 2; i++) {
+      vec2 q = abs(at - vec2(uPillar[i].x, -uPillar[i].y));
+      near = min(near, abs(max(q.x, q.y) - uPillar[i].z));
+    }
+    if (near < 0.12) {
       bGrow = uGrow;
       bMinW = 0.01 / vSplat.w;
       float fade = 1.0 - clamp((age - ${BLOOD_LIFE.toFixed(1)}) / ${FADE.toFixed(1)}, 0.0, 1.0);
@@ -147,8 +154,8 @@ export class BloodSplats {
   private up = new THREE.Vector3(0, 1, 0);
   private qFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 
-  /** half = 웅덩이가 생기는 바닥의 반 길이(m, 방 크기) */
-  constructor(scene: THREE.Scene, half: number) {
+  /** half = 웅덩이가 생기는 바닥의 반 길이(m, 방 크기), pillars = 기둥 받침(x, z, 반폭) 둘 */
+  constructor(scene: THREE.Scene, half: number, pillars: THREE.Vector3[]) {
     const geo = new THREE.PlaneGeometry(1, 1);
     this.attr = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
     this.attr.setUsage(THREE.DynamicDrawUsage);
@@ -168,6 +175,7 @@ export class BloodSplats {
       uGrow: { value: 0.22 },
       uPool: { value: 0.35 },
       uHalf: { value: half },
+      uPillar: { value: pillars },
       uColor: bloodColor,
       uDry: bloodDry,
       uTex: { value: this.rt.texture },

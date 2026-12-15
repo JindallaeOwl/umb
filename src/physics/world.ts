@@ -37,7 +37,7 @@ export const GROUPS = {
 };
 
 export type Owner =
-  | { kind: 'static'; pillar?: true } // pillar: 피가 묻는 기둥
+  | { kind: 'static'; pillar?: number } // pillar: 피가 묻는 기둥 번호
   | { kind: 'wall'; id: number } // 부서지는 벽 패널
   | { kind: 'player' }
   | { kind: 'dummy'; id: number }
