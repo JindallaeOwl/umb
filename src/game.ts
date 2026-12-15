@@ -7,6 +7,7 @@ import { Physics, RAPIER, G, groups, type Owner } from './physics/world';
 import { buildArena, ARENA_HALF, pillarBlood, PILLAR_BASE, PILLAR_BASE_H } from './world/arena';
 import { updateSurfaceBlood } from './fx/surfaceBlood';
 import { Walls, WALL_COLOR, BAND_COLOR, WALL_T, WALL_H } from './world/walls';
+import { PRACTICE_WALLS, WALL_KINDS, type WallSpec } from './world/wallKinds';
 import { Props, type Prop } from './world/props';
 import { Field } from './world/field';
 import { Dummy, DUMMY_TYPES, type BodyHit } from './enemy/dummy';
@@ -100,7 +101,7 @@ export class Game {
     this.field = new Field(scene, ARENA_HALF + WALL_T);
     this.sun = new Sun(scene);
     this.clouds = new Clouds(scene);
-    this.walls = new Walls(this.phys, scene, ARENA_HALF);
+    this.walls = new Walls(this.phys, scene, ARENA_HALF, PRACTICE_WALLS);
     this.props = new Props(this.phys, scene);
     this.practice = [
       new Dummy(0, DUMMY_TYPES.human, this.phys, scene, new THREE.Vector3(-3, 0, 0)),
@@ -132,7 +133,7 @@ export class Game {
       (p, v, dt, size, age, source) => this.bloodHit(p, v, dt, size, age, source),
     );
     this.smokeFx = new SmokeFx(this.particles, this.loop);
-    this.smokeFx.onPunch = (p) => this.sfx.airPop(p);
+    this.smokeFx.onPunch = (p, k) => this.sfx.airPop(p, k);
     this.walls.onTrail = (p) => this.particles.trailPuff(p, 1.3);
     this.impact = new Impact(this.loop, this.gfx, this.cam, this.particles, this.sfx);
     // 구멍이 메워지는 '뿅', 허수아비가 사라지고 다시 서는 '뿅'
@@ -151,17 +152,21 @@ export class Game {
       this.particles.burst('smoke', _pt, n, 2, [0.8, 2], 1, [0.25, 0.4], [0.4, 0.7]);
     };
     // 무너진 조각이 바닥에 쿵: 돌덩이 소리 + 먼지 + 부스러기
-    this.walls.onLand = (pos, speed) => {
+    this.walls.onLand = (pos, speed, wall) => {
+      const spec = this.walls.specs[wall];
+      const wood = spec.kind === 'wood';
       const s = clamp(speed / 16, 0, 1);
-      if (this.now - this.lastLand > 0.05) {
+      if (this.now - this.lastLand > 0.06) {
         this.lastLand = this.now;
-        this.sfx.rubble(s, pos);
+        this.sfx.wallLand(spec.sound, s, pos);
       }
       _pt.copy(pos);
       _pt.y = Math.max(0.15, _pt.y - 0.4);
       this.particles.burst('smoke', _pt, _n.set(0, 1, 0), 2 + Math.floor(s * 3), [0.8, 2.2], 1, [0.3, 0.5], [0.5, 0.9 + s * 0.4]);
-      if (s > 0.3) this.particles.burst('rubble', _pt, _n, 2 + Math.floor(s * 3), [1.5, 4], 0.9, [0.6, 1.1], [0.4, 0.8]);
-      this.particles.burst('grit', _pt, _n, 3 + Math.floor(s * 8), [1.5, 4.5], 1, [1.8, 3], [0.6, 1.3]);
+      this.wallBits(spec, () => {
+        if (s > 0.3) this.particles.burst(wood ? 'chip' : 'rubble', _pt, _n, 2 + Math.floor(s * 3), [1.5, 4], 0.9, [0.6, 1.1], [0.4, 0.8]);
+        this.particles.burst('grit', _pt, _n, 3 + Math.floor(s * 8), [1.5, 4.5], 1, [1.8, 3], [0.6, 1.3]);
+      });
     };
     this.brawl = new Brawl(
       {
@@ -392,7 +397,7 @@ export class Game {
   // 떨어지는 벽 조각이 서 있는 허수아비 머리에 쿵: 얼얼(별) + 휘청. 조각은 튕겨 나간다(플레이어는 그냥 통과)
   private rubbleBonk() {
     this.bonk(this.walls.cells);
-    this.bonk(this.walls.live.pieces);
+    for (const l of this.walls.lives) if (l) this.bonk(l.pieces);
   }
 
   private bonk(list: readonly { state: string; bonked: boolean; body: RAPIER.RigidBody | null; currP: THREE.Vector3 }[]) {
@@ -529,9 +534,10 @@ export class Game {
       const isFloor = _n.y > 0.7;
       _pt.copy(d.center).addScaledVector(_n, -d.reach(_n)); // 누워 날아가면(총알) 머리 끝이 닿은 자리
       if (isFloor) _pt.y = 0;
-      const W = tuning.walls;
+      const W = other.kind === 'wall' ? this.walls.spec(other.id) : WALL_KINDS.plaster; // 재질마다 단단함·아픈 정도가 다르다
+      const wood = W.kind === 'wood';
       const GB = tuning.goblin;
-      if (!isFloor) d.hurt(s >= W.breakFrom ? GB.dmgBreak : s >= W.chipFrom ? GB.dmgChip : GB.dmgWall);
+      if (!isFloor) d.hurt(Math.round((s >= W.breakFrom ? GB.dmgBreak : s >= W.chipFrom ? GB.dmgChip : GB.dmgWall) * W.dmg));
 
       if (other.kind === 'wall') {
         // 3단계: 세면 뚫고 나간다
@@ -539,31 +545,50 @@ export class Game {
           // 날아온 몸이 지나갈 자리(벽면 기준 반폭)는 꼭 비운다
           const halfU = d.reach(this.walls.tangent(other.id)) + 0.1;
           const halfY = d.reach(_up) + 0.1;
-          for (const cell of this.walls.smash(other.id, _pt, v, s, d.center, halfU, halfY)) this.decals.hideCracksIn(cell.rest, cell.rad * 0.7);
-          d.setFlightVelocity(v.clone().multiplyScalar(d.superFly ? 1 : W.breakKeep));
-          this.particles.burst('rubble', _pt, dir, 10 + Math.floor(s * 8), [3, 9], 0.9, [1.2, 2], [0.8, 1.6], true);
-          this.particles.burst('grit', _pt, dir, 25 + Math.floor(s * 20), [3, 12], 1.1, [2.5, 4.5], [0.6, 1.5]);
-          this.smokeFx.breach(_pt, _n, dir, WALL_T);
-          this.impact.hit({ strength: s, point: _pt.clone(), dir, kind: 'wall' });
+          for (const cell of this.walls.smash(other.id, _pt, v, s, d.center, halfU, halfY, wood ? d.silhouette() : undefined)) this.decals.hideCracksIn(cell.rest, cell.rad * 0.7);
+          if (wood) d.slipWall(0.2); // 구멍이 몸 모양 그대로라 충돌 캡슐은 걸릴 수 있다 → 지나가는 동안 벽과 안 부딪힘
+          d.setFlightVelocity(v.clone().multiplyScalar(d.superFly ? 1 : W.keep));
+          this.wallBits(W, () => {
+            if (wood) this.particles.burst('chip', _pt, dir, 24 + Math.floor(s * 16), [3, 11], 1, [1.4, 2.4], [0.8, 2]);
+            else this.particles.burst('rubble', _pt, dir, 10 + Math.floor(s * 8), [3, 9], 0.9, [1.2, 2], [0.8, 1.6], true);
+            this.particles.burst('grit', _pt, dir, 25 + Math.floor(s * 20), [3, 12], 1.1, [2.5, 4.5], [0.6, 1.5]);
+          });
+          this.sfx.wallBreak(W.sound, s, true, _pt);
+          this.smokeFx.breach(_pt, _n, dir, W.thick, wood ? tuning.walls.woodSmoke : 1);
+          this.impact.hit({ strength: s, point: _pt.clone(), dir, kind: 'wall', broke: W.sound });
           return;
         }
         // 2단계: 표면이 깨져 돌 조각이 방 안으로 튄다
         if (s >= W.chipFrom) {
           const k = (s - W.chipFrom) / Math.max(0.01, W.breakFrom - W.chipFrom);
-          this.particles.burst('rubble', _pt, _n, 4 + Math.floor(k * 8), [2, 5 + k * 3], 0.8, [1, 1.6], [0.6, 1.2 + k * 0.4]);
-          this.particles.burst('grit', _pt, _n, 8 + Math.floor(k * 14), [2, 7 + k * 3], 1, [2, 3.5], [0.6, 1.4]);
+          this.wallBits(W, () => {
+            this.particles.burst(wood ? 'chip' : 'rubble', _pt, _n, 4 + Math.floor(k * 8), [2, 5 + k * 3], 0.8, [1, 1.6], [0.6, 1.2 + k * 0.4]);
+            this.particles.burst('grit', _pt, _n, 8 + Math.floor(k * 14), [2, 7 + k * 3], 1, [2, 3.5], [0.6, 1.4]);
+          });
+          this.sfx.wallBreak(W.sound, s, false, _pt);
           this.smokeFx.wallSlam(_pt, _n, k);
         }
       }
       // 1단계(+2단계): 입체로 파인 자국. 세게 꽂히면 몸통만 하게(지름 ~1.4m), 약하면 그 절반
-      if (tuning.fx.decals) this.placeDent(otherCol, other.kind === 'wall', isFloor, (0.65 + s * 0.8) * d.k);
+      if (tuning.fx.decals) this.placeDent(otherCol, other.kind === 'wall' ? W : null, isFloor, (0.65 + s * 0.8) * d.k);
       this.impact.hit({ strength: s, point: _pt.clone(), dir, kind: isFloor ? 'floor' : 'wall' });
     }
   }
 
+  // 벽 재질 색으로 파편을 뿌린다
+  private wallBits(spec: WallSpec, f: () => void) {
+    const p = this.particles;
+    p.setColor('rubble', spec.color);
+    p.setColor('grit', spec.grit);
+    p.setColor('chip', spec.color);
+    f();
+    for (const k of ['rubble', 'grit', 'chip'] as const) p.setColor(k, null);
+  }
+
   // 자국을 맞은 면에 딱 붙인다. 면 폭에 맞춰 크기·위치를 줄이고, 면 밖(기둥 모서리 너머·받침)은 잘라 낸다.
   // 벽·모서리 기둥의 아래 띠는 1cm 튀어나와 있어서 띠에 걸치면 그만큼 앞으로 낸다(안 그러면 각도에 따라 가려진다)
-  private placeDent(col: { translation(): { x: number; y: number; z: number }; shape: unknown }, isWall: boolean, isFloor: boolean, dia: number) {
+  private placeDent(col: { translation(): { x: number; y: number; z: number }; shape: unknown }, wall: WallSpec | null, isFloor: boolean, dia: number) {
+    const isWall = wall !== null;
     if (isFloor) {
       const inRoom = Math.abs(_pt.x) < ARENA_HALF + 1 && Math.abs(_pt.z) < ARENA_HALF + 1;
       _pt.y = 0;
@@ -571,7 +596,7 @@ export class Game {
       this.decals.dent(_pt, _n, dia, inRoom ? 0xb9a68a : 0x4f8a3a);
       return;
     }
-    const t = col.translation();
+    const t = { ...col.translation() };
     if (!isWall && Math.max(Math.abs(t.x), Math.abs(t.z)) > ARENA_HALF + 2) return; // 마당 끝 투명 벽
     // 벽 조각은 볼록 껍질이라 크기가 없다 → 벽 두께 절반만 쓴다(면 = 중심선 + 두께/2)
     const he = isWall ? _wallHe : (col.shape as { halfExtents?: { x: number; y: number; z: number } }).halfExtents;
@@ -579,6 +604,11 @@ export class Game {
     const ax = Math.abs(_n.x) >= Math.abs(_n.z) ? 'x' : 'z';
     const tx = ax === 'x' ? 'z' : 'x';
     const sg = Math.sign(_n[ax]) || 1;
+    if (wall) {
+      // 겹벽돌은 충돌체가 벽 가운데가 아니다 → 벽 두께로 다시 잡는다(안쪽 면은 늘 ARENA_HALF)
+      _wallHe.x = _wallHe.z = wall.thick / 2;
+      t[ax] = Math.sign(t[ax]) * (ARENA_HALF + wall.thick / 2);
+    }
     const corner = !isWall && Math.max(Math.abs(t.x), Math.abs(t.z)) > ARENA_HALF;
     // 면 범위(가로 lo~hi, 세로 y0~y1)
     const lo = isWall ? -ARENA_HALF : t[tx] - he[tx];
@@ -596,7 +626,7 @@ export class Game {
     _clipLo[tx] = lo;
     _clipHi[tx] = hi;
     _n.set(0, 0, 0)[ax] = sg; // 면에 똑바로
-    const color = isWall || corner ? (_pt.y < 1.1 ? BAND_COLOR : WALL_COLOR) : PAL.pillar;
+    const color = wall ? (_pt.y < 1.1 ? wall.band : wall.color) : corner ? (_pt.y < 1.1 ? BAND_COLOR : WALL_COLOR) : PAL.pillar;
     this.decals.dent(_pt, _n, dia, color, _clipLo, _clipHi);
   }
 

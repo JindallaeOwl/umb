@@ -7,13 +7,16 @@ import { tuning } from '../debug/tuning';
 // 파일이 없는 이벤트는 Web Audio 합성음으로 대신한다.
 //   slap: 손바닥 '착'(젖은 수건 타격을 짧게 가공) / punch: 몸이 벽에 꽂히는 묵직한 타격(벽꿍에 겹침)
 //   thud: 몸이 벽·바닥에 부딪힘 / slam: 세게 부딪힐 때 겹치는 '쾅' / boom: 아주 셀 때 겹치는 폭발 '콰앙'
-//   crash: 나무 부서짐 / whoosh: 가볍게 휘두름 / swing: 묵직하게 휘두름
+//   <plaster|brick|wood>break: 벽 재질별로 깨지는 소리 / <…>land: 그 조각이 바닥에 떨어지는 소리
+//   crash: 상자·의자 부서짐 / whoosh: 가볍게 휘두름 / swing: 묵직하게 휘두름
 //   pop: 카툰 '뿅'(벽 메워짐·허수아비 다시 서기) / grab: 옷 움켜쥠 / ding: 퍼펙트 타이밍 / fly: 날아갈 때 (없으면 swing을 음높이 올려 쓴다)
 //   canhiss: 쥬스 캔 틈새로 김 새는 '칙' / canclick: 따개 열리는 '딸깍' / canclack: 따개가 뚜껑에 떨어지는 '탁'
 //   차지 소리는 녹음 없이 합성한다(chargeStart 참고)
 // 출처는 src/assets/sfx/CREDITS.txt
 const FILES = import.meta.glob('../assets/sfx/*/*.{ogg,mp3,wav}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+export type WallSound = 'plaster' | 'brick' | 'wood';
 export type SfxEvent =
+  | `${WallSound}${'break' | 'land'}`
   | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly' | 'pop' | 'canhiss' | 'canclick' | 'canclack' | 'gulp' | 'canclang';
 
 const smooth = (a: number, b: number, x: number) => {
@@ -256,20 +259,24 @@ export class Sfx {
     if (s > 0.85) this.thump(ctx, t + 0.01, 70, 28, 0.9, 0.5, out);
   }
 
-  thud(s: number, p?: THREE.Vector3) {
+  // 폭발 '콰앙'은 아껴 쓴다: 벽(나무 빼고)을 아주 세게 뚫을 때(broke = 뚫은 벽 재질)만, 한 번 울리면 boomGap초 동안은 다시 안 울린다.
+  // 바닥·기둥·사람끼리 부딪힐 때는 세도 '퍽'과 '쾅'까지만
+  private lastBoom = -99;
+  thud(s: number, p?: THREE.Vector3, broke?: WallSound) {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
     const out = this.spot(p);
     if (this.has('thud')) {
-      // 세기에 따라 층이 서서히 겹친다: '퍽'(몸) → + '쾅'(묵직한 충돌) → + '콰앙'(폭발·긴 저음·울림)
+      // 세기에 따라 층이 서서히 겹친다: '퍽'(몸) → + '쾅'(묵직한 충돌) → 뚫을 때만 + '콰앙'(폭발·긴 저음·울림)
       const fx = tuning.fx;
-      const slam = smooth(fx.wallSlamFrom, fx.wallSlamFrom + 0.25, s);
-      const boom = smooth(fx.wallBoomFrom, fx.wallBoomFrom + 0.25, s);
+      const slam = smooth(fx.wallSlamFrom, fx.wallSlamFrom + 0.35, s) * (!broke ? 1 : broke === 'wood' ? 0.3 : 0.55); // 뚫을 때는 재질 소리(wallBreak)가 앞에 오게
+      const boom = broke && broke !== 'wood' && t - this.lastBoom > fx.boomGap ? smooth(fx.wallBoomFrom - 0.05, fx.wallBoomFrom + 0.1, s) : 0;
+      if (boom > 0.05) this.lastBoom = t;
       this.sample('thud', 0.6 + s * 0.4, 1.1 - s * 0.3, { dest: out });
       this.sample('punch', 0.35 + s * 0.55, 1.0 - s * 0.2, { dest: out }); // 몸이 꽂히는 묵직한 타격
       if (slam > 0) this.sample('slam', slam * 0.85, 1.05 - s * 0.2, { reverb: slam * 0.25, dest: out });
-      if (boom > 0) {
+      if (boom > 0.05) {
         this.sample('boom', boom * 0.95, 1.05 - s * 0.15, { reverb: boom * 0.5, dest: out });
         this.thump(ctx, t, 75, 26, 0.5 + boom * 0.5, 0.35 + boom * 0.35, out);
       } else this.thump(ctx, t, 95, 34, 0.3 + s * 0.5, 0.12 + s * 0.2, out);
@@ -281,15 +288,32 @@ export class Sfx {
     if (s > 0.5) n.connect(this.reverbSend);
   }
 
-  // 무너진 벽 조각이 바닥에 떨어지는 소리: 돌덩이 '쿵'. 몸 맞는 소리(punch)는 섞지 않는다. 클수록 묵직한 층이 더해진다
-  rubble(s: number, p?: THREE.Vector3) {
+  // 벽이 깨지는 소리(재질별). through = 뚫림, 아니면 겉만 깨짐(작고 짧게). 몸이 부딪히는 소리(thud)에 겹쳐 낸다
+  //   회벽: 낮게 '퍼석' + 우르르 / 벽돌: '와장창' + 낱장이 달그락 / 나무: '빠지직' 두 겹
+  wallBreak(kind: WallSound, s: number, through: boolean, p?: THREE.Vector3) {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
     const out = this.spot(p);
-    this.thump(ctx, t, 90 - s * 25, 30, 0.25 + s * 0.4, 0.1 + s * 0.15, out);
-    if (!this.sample('thud', 0.3 + s * 0.45, 0.85 - s * 0.15, { dest: out })) return;
-    if (s > 0.45) this.sample('slam', (s - 0.45) * 0.9, 0.95 - s * 0.15, { reverb: s * 0.15, dest: out });
+    const ev = `${kind}break` as const;
+    const g = tuning.fx.wallBreakVolume * (through ? 0.85 + s * 0.45 : 0.45 + s * 0.5);
+    const rate = { plaster: 0.86, brick: 0.95, wood: 1 }[kind] * (through ? 1.05 - s * 0.12 : 1.15);
+    this.sample(ev, g, rate, { dest: out, reverb: through ? 0.12 : 0 });
+    if (!through) return;
+    this.sample(ev, g * 0.7, rate * 0.78, { dest: out, at: t + 0.045 }); // 낮은 두 번째 겹: 두꺼운 게 갈라지는 느낌
+    if (kind === 'wood') this.thump(ctx, t, 170, 60, 0.35, 0.09, out); // 널빤지 몸통이 울리는 짧은 저음
+    else for (let i = 0; i < 3; i++) this.sample(`${kind}land`, g * rand(0.3, 0.5), rand(0.8, 1.05), { dest: out, at: t + 0.16 + i * rand(0.09, 0.14) }); // 뒤따라 쏟아지는 부스러기
+  }
+
+  // 무너진 벽 조각이 바닥에 떨어지는 소리(재질별). 몸 맞는 소리(punch)는 섞지 않는다. 클수록 낮은 '쿵'이 더해진다
+  wallLand(kind: WallSound, s: number, p?: THREE.Vector3) {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.spot(p);
+    const light = kind === 'wood';
+    this.sample(`${kind}land`, tuning.fx.wallBreakVolume * (0.35 + s * 0.6), (kind === 'plaster' ? 0.85 : 1) * (1.08 - s * 0.2), { dest: out });
+    this.thump(ctx, t, light ? 150 : 90 - s * 25, light ? 60 : 34, (light ? 0.12 : 0.2) + s * 0.25, 0.07 + s * 0.08, out);
   }
 
   // 나무 부서지는 소리: 짧은 딱딱 소리 여러 개
@@ -436,14 +460,16 @@ export class Sfx {
     this.charge = null;
   }
 
-  // 연기가 뻥 뚫릴 때: 공기가 빠지는 짧고 낮은 '펑'. 벽꿍보다 한참 작게 깔린다
-  airPop(p?: THREE.Vector3) {
+  // 연기가 뻥 뚫릴 때: 공기가 빠지는 짧은 '펑'. 벽이 깨지는 소리 밑에 작게 깔린다(크면 폭발이 한 번 더 난 것처럼 들린다)
+  airPop(p?: THREE.Vector3, k = 1) {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
     const out = this.spot(p);
-    this.thump(ctx, t, 85, 34, 0.42, 0.13, out);
-    const n = this.chain(this.noiseSrc(ctx, t, 0.2), this.filter(ctx, 'lowpass', 420), this.env(ctx, 0.45, 0.004, 0.11, t));
+    const g = tuning.fx.airPopVolume * k;
+    if (g < 0.01) return;
+    this.thump(ctx, t, 85, 34, 0.42 * g, 0.13, out);
+    const n = this.chain(this.noiseSrc(ctx, t, 0.2), this.filter(ctx, 'lowpass', 420), this.env(ctx, 0.45 * g, 0.004, 0.11, t));
     n.connect(out);
     const send = ctx.createGain();
     send.gain.value = 0.25;
@@ -457,6 +483,7 @@ export class Sfx {
     if (!ctx) return;
     const t = ctx.currentTime;
     const out = this.spot(p);
+    this.lastBoom = t; // 바로 뒤에 벽을 뚫어도 폭발음이 겹치지 않게
     this.sample('boom', 1, 0.72, { reverb: 0.7, dest: out });
     this.sample('boom', 0.7, 0.55, { reverb: 0.5, dest: out, at: t + 0.05 });
     this.sample('slam', 0.9, 0.8, { reverb: 0.4, dest: out });

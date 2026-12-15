@@ -17,6 +17,10 @@ const pick = <T>(old: T, pastel: T): T => (PASTEL ? pastel : old);
 export const PAL = {
   wall: pick(0x5f8f9c, 0x9cc8d2),
   band: pick(0x4a7480, 0x84b3c0),
+  brick: pick(0xb5674f, 0xdb8f78),
+  mortar: pick(0xd8cbb4, 0xf3e6d0),
+  wood: pick(0xb98a52, 0xe3bd86),
+  woodCore: pick(0xdcb984, 0xf8e4ba), // 부러진 속살
   floor: pick(0xb9a68a, 0xcdbb9c),
   floorPatch: pick(0xa8957a, 0xc0ad8e),
   pillar: pick(0xc2665a, 0xe0705f), // 배경이지만 방의 포인트라 선명하게

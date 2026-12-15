@@ -3,8 +3,9 @@ import { RAPIER, GROUPS, G, groups, type Physics, type Owner } from '../physics/
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
 import { bloodColor, bloodDry } from '../fx/bloodShape';
-import { WALL_COLOR, BAND_COLOR, WALL_H, WALL_T, BAND_H, TEX_W, clip, centroid, wallMeshes, type Poly, type V2 } from './wallShared';
-import { LiveWall, LIVE_ID } from './liveWall';
+import { WALL_COLOR, BAND_COLOR, WALL_H, WALL_T, BAND_H, TEX_W, clip, centroid, wallMeshes, BRICK_W, BRICK_H, SURF, NO_SHADOW, type Poly, type V2 } from './wallShared';
+import { LiveWall, LIVE_ID, type BodyCap } from './liveWall';
+import { WALL_KINDS, type WallKind, type WallSpec } from './wallKinds';
 
 export { WALL_COLOR, BAND_COLOR, WALL_H, WALL_T };
 
@@ -21,9 +22,9 @@ const CELL = 0.9; // 조각 평균 크기(m)
 const BAND_CELL = 1.05;
 const RETURN_DUR = 0.42;
 const RETURN_STAGGER = 0.05;
+const RETURN_ALL = 2; // 조각이 많아도(벽돌) 출발이 이 시간 안에 다 끝나게
 const POP_DUR = 0.22;
 const MAX_GROUPS = 24;
-const LIVE = 0; // 실시간으로 쪼개지는 벽(정면)
 const OCCUPY_GROUPS = groups(0xffff, G.PLAYER | G.DUMMY | G.RAGDOLL);
 const DEBRIS_OWNER: Owner = { kind: 'debris' };
 // 막 무너지기 시작한 조각: 벽에서 다 빠져나올 때까지 붙어 있는 벽 조각과는 부딪히지 않는다(이웃 사이에 쐐기처럼 끼지 않게).
@@ -43,6 +44,7 @@ export interface Cell {
   id: number;
   wall: number;
   band: boolean;
+  skin: boolean; // 방 안쪽 겉면이 있는 조각(두 겹 벽돌의 바깥 겹은 아님)
   cu: number; // 벽을 따라가는 좌표(무게중심)
   cy: number;
   rad: number; // 무게중심에서 가장 먼 꼭짓점까지
@@ -147,8 +149,10 @@ function voronoi(u0: number, u1: number, y0: number, y1: number, cols: number, r
 }
 
 export class Walls {
-  /** 맞은 순간에 쪼개지는 벽(시험판): 정면 벽 */
-  readonly live: LiveWall;
+  /** 벽마다 재질 */
+  readonly specs: WallSpec[];
+  /** 맞은 순간에 쪼개지는 벽(재질에 따라). 미리 쪼갠 벽 자리는 null */
+  readonly lives: (LiveWall | null)[] = [null, null, null, null];
   readonly cells: Cell[] = [];
   private byWall: Cell[][] = [[], [], [], []];
   private tangents: THREE.Vector3[] = [];
@@ -174,27 +178,32 @@ export class Walls {
   /** 빠르게 날아가는 조각 뒤에 연기 꼬리 */
   onTrail?: (pos: THREE.Vector3, speed: number) => void;
   /** 조각이 바닥 등에 쿵 떨어짐(위치, 떨어지던 속도) */
-  onLand?: (pos: THREE.Vector3, speed: number) => void;
+  onLand?: (pos: THREE.Vector3, speed: number, wall: number) => void;
 
   constructor(
     private phys: Physics,
     scene: THREE.Scene,
     half: number,
+    kinds: readonly WallKind[],
   ) {
     this.half = half;
+    this.specs = kinds.map((k) => WALL_KINDS[k]);
     const R = rng(7);
     // 벽 4면: [벽 중심선 좌표, 방 안쪽 법선, 벽을 따라가는 방향]
+    // 안쪽 면은 재질 두께와 상관없이 늘 half 자리
+    const off = (w: number) => half + this.specs[w].thick / 2;
     const defs: [THREE.Vector3, THREE.Vector3, THREE.Vector3][] = [
-      [new THREE.Vector3(0, 0, -half - WALL_T / 2), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)],
-      [new THREE.Vector3(0, 0, half + WALL_T / 2), new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0)],
-      [new THREE.Vector3(-half - WALL_T / 2, 0, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)],
-      [new THREE.Vector3(half + WALL_T / 2, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1)],
+      [new THREE.Vector3(0, 0, -off(0)), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)],
+      [new THREE.Vector3(0, 0, off(1)), new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0)],
+      [new THREE.Vector3(-off(2), 0, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)],
+      [new THREE.Vector3(off(3), 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1)],
     ];
     const pos: number[] = [];
     const rpos: number[] = [];
     const nrm: number[] = [];
     const col: number[] = [];
     const cid: number[] = [];
+    const sf: number[] = []; // 겉면 무늬(벽을 따라 u, 높이, 종류)
     const bl: number[] = []; // 핏자국 그림판 좌표(u, v) + 방 안쪽 면이면 1
     const oPos: number[] = [];
     const oNrm: number[] = [];
@@ -210,7 +219,8 @@ export class Walls {
       this.bases.push(base.clone());
       const inSign = normal0.dot(normal) > 0 ? 1 : -1;
       this.inner.push(inSign);
-      if (wall === LIVE) return; // 정면은 liveWall.ts가 맡는다
+      const spec = this.specs[wall];
+      if (spec.live) return; // liveWall.ts가 맡는다
       const bloodUv = (w: number[], face: number) => [
         (( w[0] - base.x) * tangent.x + (w[2] - base.z) * tangent.z + half) / (half * 2),
         (wall * WALL_H + w[1]) / (WALL_H * 4),
@@ -218,6 +228,151 @@ export class Walls {
       ];
       const quat = new THREE.Quaternion().setFromRotationMatrix(_m.makeBasis(tangent, UP, normal0));
       const span = half * 2;
+      // 조각 하나: 그리기용 지오메트리 + 물리. 두께는 벽 가운데 기준 z0~z1
+      const addCell = (poly: Poly, band: boolean, z0: number, z1: number, c: THREE.Color, surf: number): Cell => {
+        const [cu, cy] = centroid(poly);
+        const id = this.cells.length;
+        const zc = (z0 + z1) / 2, hz = (z1 - z0) / 2;
+        const skin = (inSign > 0 ? z1 : -z0) > T2 - 1e-6;
+        const rest = base.clone().addScaledVector(tangent, cu).addScaledVector(normal0, zc);
+        rest.y = cy;
+        poly.lab.forEach((l, k) => {
+          if (l !== L_FLOOR || !skin) return;
+          const a = poly.pts[k][0];
+          const b = poly.pts[(k + 1) % poly.pts.length][0];
+          this.foot[wall].push({ lo: Math.min(a, b), hi: Math.max(a, b), cell: id });
+        });
+        const local = poly.pts.map(([u, y]) => [u - cu, y - cy] as V2);
+        const rad = Math.max(...local.map(([x, y]) => Math.hypot(x, y)));
+
+        // 그리기용 지오메트리: 앞뒤 면 + 옆면(면마다 평평한 법선)
+        const n = local.length;
+        // 붙어 있을 때 쓰는 월드 좌표: 조각 중심을 거치지 않고 벽 좌표(u, y)에서 바로 → 이웃과 같은 꼭짓점은 같은 값
+        const world = (k: number, z: number) => {
+          const [u, y] = poly.pts[k];
+          return [base.x + tangent.x * u + normal0.x * z, y, base.z + tangent.z * u + normal0.z * z];
+        };
+        const tri = (a: number[], b: number[], d: number[], nn: number[], wa: number[], wb: number[], wd: number[]) => {
+          pos.push(...a, ...b, ...d);
+          rpos.push(...wa, ...wb, ...wd);
+          const face = skin && nn[2] * inSign > 0.5 ? 1 : 0; // 방 안쪽 앞면에만 피가 묻는다
+          const outer = Math.abs(nn[2]) > 0.5 && Math.abs(nn[2] > 0 ? z1 : z0) > T2 - 1e-6;
+          for (const w of [wa, wb, wd]) sf.push((w[0] - base.x) * tangent.x + (w[2] - base.z) * tangent.z, w[1], outer ? surf : SURF.none);
+          bl.push(...bloodUv(wa, face), ...bloodUv(wb, face), ...bloodUv(wd, face));
+          for (let k = 0; k < 3; k++) {
+            nrm.push(...nn);
+            col.push(c.r, c.g, c.b);
+            cid.push(id);
+          }
+        };
+        for (let k = 1; k < n - 1; k++) {
+          tri([local[0][0], local[0][1], hz], [local[k][0], local[k][1], hz], [local[k + 1][0], local[k + 1][1], hz], [0, 0, 1], world(0, z1), world(k, z1), world(k + 1, z1));
+          tri([local[0][0], local[0][1], -hz], [local[k + 1][0], local[k + 1][1], -hz], [local[k][0], local[k][1], -hz], [0, 0, -1], world(0, z0), world(k + 1, z0), world(k, z0));
+        }
+        const en: V2[] = [];
+        for (let k = 0; k < n; k++) {
+          const A = local[k];
+          const B = local[(k + 1) % n];
+          const l = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
+          const nx = (B[1] - A[1]) / l;
+          const ny = -(B[0] - A[0]) / l;
+          en.push([nx, ny]);
+          const k2 = (k + 1) % n;
+          // 붙어 있을 때 옆면은 앞뒤로 3mm 안쪽: 이웃 앞면과 모서리에서 같은 깊이로 만나면 그 줄에 옆면이 비친다
+          const hi = z1 - 0.003, lo = z0 + 0.003;
+          tri([A[0], A[1], hz], [A[0], A[1], -hz], [B[0], B[1], -hz], [nx, ny, 0], world(k, hi), world(k, lo), world(k2, lo));
+          tri([A[0], A[1], hz], [B[0], B[1], -hz], [B[0], B[1], hz], [nx, ny, 0], world(k, hi), world(k2, lo), world(k2, hi));
+        }
+        // 외곽선용: 꼭짓점을 합친 고리 2개, 법선 = 맞닿은 면 법선의 평균
+        const ob = oPos.length / 3;
+        for (const z of [hz, -hz]) {
+          for (let k = 0; k < n; k++) {
+            const a = en[(k + n - 1) % n];
+            const b = en[k];
+            _v.set(a[0] + b[0], a[1] + b[1], 0).normalize().multiplyScalar(1.4);
+            _v.z = Math.sign(z);
+            _v.normalize();
+            oPos.push(local[k][0], local[k][1], z);
+            oNrm.push(_v.x, _v.y, _v.z);
+            oCid.push(id);
+          }
+        }
+        for (let k = 1; k < n - 1; k++) {
+          oIdx.push(ob, ob + k, ob + k + 1);
+          oIdx.push(ob + n, ob + n + k + 1, ob + n + k);
+        }
+        for (let k = 0; k < n; k++) {
+          const k2 = (k + 1) % n;
+          oIdx.push(ob + k, ob + n + k, ob + n + k2);
+          oIdx.push(ob + k, ob + n + k2, ob + k2);
+        }
+
+        // 물리: 고정 강체 + 볼록 껍질(조각끼리 1.5cm 틈 — 무너질 때 이웃에 끼지 않게)
+        const hull = new Float32Array(n * 6);
+        local.forEach(([x, y], k) => {
+          const l = Math.hypot(x, y) || 1;
+          const f = Math.max(0.5, 1 - 0.015 / l);
+          hull.set([x * f, y * f, hz, x * f, y * f, -hz], k * 6);
+        });
+        const body = phys.world.createRigidBody(
+          RAPIER.RigidBodyDesc.fixed().setTranslation(rest.x, rest.y, rest.z).setRotation(quat).setLinearDamping(0.15).setAngularDamping(0.4).setCanSleep(true),
+        );
+        const desc = (RAPIER.ColliderDesc.convexHull(hull) ?? RAPIER.ColliderDesc.cuboid(rad * 0.6, rad * 0.6, z1))
+          .setDensity(150)
+          .setFriction(0.9)
+          .setRestitution(0.15)
+          .setCollisionGroups(GROUPS.wall);
+        const collider = phys.world.createCollider(desc, body);
+        const owner: Owner = { kind: 'wall', id };
+        phys.own(collider, owner);
+
+        // 이웃: 같은 영역 안은 보로노이 꼬리표로, 띠 경계는 가로로 겹치는 조각끼리
+        const cell: Cell = {
+          id,
+          wall,
+          band,
+          skin,
+          cu,
+          cy,
+          rad,
+          rest,
+          quat,
+          normal,
+          below: [],
+          side: [],
+          above: [],
+          floor: poly.lab.includes(L_FLOOR),
+          end: poly.lab.includes(L_END),
+          body,
+          collider,
+          shape: collider.shape,
+          owner,
+          state: 'intact',
+          group: null,
+          wait: 0,
+          delay: 0,
+          pop: -1,
+          prevP: rest.clone(),
+          currP: rest.clone(),
+          prevQ: quat.clone(),
+          currQ: quat.clone(),
+          fromP: new THREE.Vector3(),
+          fromQ: new THREE.Quaternion(),
+          lastVy: 0,
+          landCd: 0,
+          trailT: 0,
+          bonked: false,
+          ghost: 0,
+        };
+        (cell as Cell & { poly?: Poly }).poly = poly;
+        this.cells.push(cell);
+        this.byWall[wall].push(cell);
+        return cell;
+      };
+      if (spec.kind === 'brick') {
+        this.makeBricks(half, inSign, R, (poly, z0, z1, c, surf) => addCell(poly, false, z0, z1, c, surf));
+        return;
+      }
       const bandPolys = voronoi(-half, half, 0, BAND_H, Math.round(span / BAND_CELL), 1, 0.7, L_FLOOR, L_BAND, R);
       const upPolys = voronoi(-half, half, BAND_H, WALL_H, Math.round(span / CELL), Math.round((WALL_H - BAND_H) / CELL), 0.75, L_BAND, L_TOP, R);
       // 이웃끼리 같은 꼭짓점이 완전히 같은 값이 되게 0.1mm 격자에 맞추고,
@@ -258,139 +413,7 @@ export class Walls {
       for (const [polys, band] of regions) {
         regionStart.push(this.cells.length);
         for (const poly of polys) {
-          const [cu, cy] = centroid(poly);
-          const id = this.cells.length;
-          const rest = base.clone().addScaledVector(tangent, cu);
-          rest.y = cy;
-          poly.lab.forEach((l, k) => {
-            if (l !== L_FLOOR) return;
-            const a = poly.pts[k][0];
-            const b = poly.pts[(k + 1) % poly.pts.length][0];
-            this.foot[wall].push({ lo: Math.min(a, b), hi: Math.max(a, b), cell: id });
-          });
-          const local = poly.pts.map(([u, y]) => [u - cu, y - cy] as V2);
-          const rad = Math.max(...local.map(([x, y]) => Math.hypot(x, y)));
-
-          // 그리기용 지오메트리: 앞뒤 면 + 옆면(면마다 평평한 법선)
-          const c = band ? bandC : wallC;
-          const n = local.length;
-          // 붙어 있을 때 쓰는 월드 좌표: 조각 중심을 거치지 않고 벽 좌표(u, y)에서 바로 → 이웃과 같은 꼭짓점은 같은 값
-          const world = (k: number, z: number) => {
-            const [u, y] = poly.pts[k];
-            return [base.x + tangent.x * u + normal0.x * z, y, base.z + tangent.z * u + normal0.z * z];
-          };
-          const tri = (a: number[], b: number[], d: number[], nn: number[], wa: number[], wb: number[], wd: number[]) => {
-            pos.push(...a, ...b, ...d);
-            rpos.push(...wa, ...wb, ...wd);
-            const face = nn[2] * inSign > 0.5 ? 1 : 0; // 방 안쪽 앞면에만 피가 묻는다
-            bl.push(...bloodUv(wa, face), ...bloodUv(wb, face), ...bloodUv(wd, face));
-            for (let k = 0; k < 3; k++) {
-              nrm.push(...nn);
-              col.push(c.r, c.g, c.b);
-              cid.push(id);
-            }
-          };
-          for (let k = 1; k < n - 1; k++) {
-            tri([local[0][0], local[0][1], T2], [local[k][0], local[k][1], T2], [local[k + 1][0], local[k + 1][1], T2], [0, 0, 1], world(0, T2), world(k, T2), world(k + 1, T2));
-            tri([local[0][0], local[0][1], -T2], [local[k + 1][0], local[k + 1][1], -T2], [local[k][0], local[k][1], -T2], [0, 0, -1], world(0, -T2), world(k + 1, -T2), world(k, -T2));
-          }
-          const en: V2[] = [];
-          for (let k = 0; k < n; k++) {
-            const A = local[k];
-            const B = local[(k + 1) % n];
-            const l = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
-            const nx = (B[1] - A[1]) / l;
-            const ny = -(B[0] - A[0]) / l;
-            en.push([nx, ny]);
-            const k2 = (k + 1) % n;
-            // 붙어 있을 때 옆면은 앞뒤로 3mm 안쪽: 이웃 앞면과 모서리에서 같은 깊이로 만나면 그 줄에 옆면이 비친다
-            const zi = T2 - 0.003;
-            tri([A[0], A[1], T2], [A[0], A[1], -T2], [B[0], B[1], -T2], [nx, ny, 0], world(k, zi), world(k, -zi), world(k2, -zi));
-            tri([A[0], A[1], T2], [B[0], B[1], -T2], [B[0], B[1], T2], [nx, ny, 0], world(k, zi), world(k2, -zi), world(k2, zi));
-          }
-          // 외곽선용: 꼭짓점을 합친 고리 2개, 법선 = 맞닿은 면 법선의 평균
-          const ob = oPos.length / 3;
-          for (const z of [T2, -T2]) {
-            for (let k = 0; k < n; k++) {
-              const a = en[(k + n - 1) % n];
-              const b = en[k];
-              _v.set(a[0] + b[0], a[1] + b[1], 0).normalize().multiplyScalar(1.4);
-              _v.z = Math.sign(z);
-              _v.normalize();
-              oPos.push(local[k][0], local[k][1], z);
-              oNrm.push(_v.x, _v.y, _v.z);
-              oCid.push(id);
-            }
-          }
-          for (let k = 1; k < n - 1; k++) {
-            oIdx.push(ob, ob + k, ob + k + 1);
-            oIdx.push(ob + n, ob + n + k + 1, ob + n + k);
-          }
-          for (let k = 0; k < n; k++) {
-            const k2 = (k + 1) % n;
-            oIdx.push(ob + k, ob + n + k, ob + n + k2);
-            oIdx.push(ob + k, ob + n + k2, ob + k2);
-          }
-
-          // 물리: 고정 강체 + 볼록 껍질(조각끼리 1.5cm 틈 — 무너질 때 이웃에 끼지 않게)
-          const hull = new Float32Array(n * 6);
-          local.forEach(([x, y], k) => {
-            const l = Math.hypot(x, y) || 1;
-            const f = Math.max(0.5, 1 - 0.015 / l);
-            hull.set([x * f, y * f, T2, x * f, y * f, -T2], k * 6);
-          });
-          const body = phys.world.createRigidBody(
-            RAPIER.RigidBodyDesc.fixed().setTranslation(rest.x, rest.y, rest.z).setRotation(quat).setLinearDamping(0.15).setAngularDamping(0.4).setCanSleep(true),
-          );
-          const desc = (RAPIER.ColliderDesc.convexHull(hull) ?? RAPIER.ColliderDesc.cuboid(rad * 0.6, rad * 0.6, T2))
-            .setDensity(150)
-            .setFriction(0.9)
-            .setRestitution(0.15)
-            .setCollisionGroups(GROUPS.wall);
-          const collider = phys.world.createCollider(desc, body);
-          const owner: Owner = { kind: 'wall', id };
-          phys.own(collider, owner);
-
-          // 이웃: 같은 영역 안은 보로노이 꼬리표로, 띠 경계는 가로로 겹치는 조각끼리
-          const cell: Cell = {
-            id,
-            wall,
-            band,
-            cu,
-            cy,
-            rad,
-            rest,
-            quat,
-            normal,
-            below: [],
-            side: [],
-            above: [],
-            floor: poly.lab.includes(L_FLOOR),
-            end: poly.lab.includes(L_END),
-            body,
-            collider,
-            shape: collider.shape,
-            owner,
-            state: 'intact',
-            group: null,
-            wait: 0,
-            delay: 0,
-            pop: -1,
-            prevP: rest.clone(),
-            currP: rest.clone(),
-            prevQ: quat.clone(),
-            currQ: quat.clone(),
-            fromP: new THREE.Vector3(),
-            fromQ: new THREE.Quaternion(),
-            lastVy: 0,
-            landCd: 0,
-            trailT: 0,
-            bonked: false,
-            ghost: 0,
-          };
-          (cell as Cell & { poly?: Poly }).poly = poly;
-          this.cells.push(cell);
-          this.byWall[wall].push(cell);
+          addCell(poly, band, -T2, T2, band ? bandC : wallC, SURF.none);
         }
       }
       // 이웃 분류
@@ -450,17 +473,68 @@ export class Walls {
     geo.setAttribute('cell', new THREE.Float32BufferAttribute(cid, 1));
     geo.setAttribute('restPos', new THREE.Float32BufferAttribute(rpos, 3));
     geo.setAttribute('blood', new THREE.Float32BufferAttribute(bl, 3));
+    geo.setAttribute('surf', new THREE.Float32BufferAttribute(sf, 3));
     const ogeo = new THREE.BufferGeometry();
     ogeo.setAttribute('position', new THREE.Float32BufferAttribute(oPos, 3));
     ogeo.setAttribute('normal', new THREE.Float32BufferAttribute(oNrm, 3));
     ogeo.setAttribute('cell', new THREE.Float32BufferAttribute(oCid, 1));
     ogeo.setIndex(oIdx);
     wallMeshes(scene, this.tex, geo, ogeo, this.bloodU);
-    const [lb, ln, lt] = defs[LIVE];
-    this.live = new LiveWall(phys, scene, half, LIVE, lb, ln, lt, this.bloodU);
-    this.live.onRestore = (...a) => this.onRestore?.(...a);
-    this.live.onTrail = (...a) => this.onTrail?.(...a);
-    this.live.onLand = (...a) => this.onLand?.(...a);
+    defs.forEach(([b, n, t], w) => {
+      if (!this.specs[w].live) return;
+      const l = (this.lives[w] = new LiveWall(phys, scene, half, w, b, n, t, this.bloodU, this.specs[w]));
+      l.onRestore = (...a) => this.onRestore?.(...a);
+      l.onTrail = (...a) => this.onTrail?.(...a);
+      l.onLand = (...a) => this.onLand?.(...a, w);
+    });
+  }
+
+  // 엇갈려 쌓은 벽돌 두 겹. 겹마다 반 장씩 어긋나게 쌓아 뚫린 자리 단면에서도 벽돌로 보인다
+  private makeBricks(half: number, inSign: number, R: () => number, add: (poly: Poly, z0: number, z1: number, c: THREE.Color, surf: number) => Cell) {
+    const rows = Math.round(WALL_H / BRICK_H);
+    const base = new THREE.Color(this.specs.find((x) => x.kind === 'brick')!.color);
+    const hsl = { h: 0, s: 0, l: 0 };
+    base.getHSL(hsl);
+    // 벽돌 색 세 가지(한 장씩 다르게)
+    const tones = [[0, 1, 1], [-0.008, 1.05, 0.9], [0.012, 0.95, 1.1]].map(([h, sa, l]) => new THREE.Color().setHSL(hsl.h + h, Math.min(1, hsl.s * sa), Math.min(1, hsl.l * l)));
+    const snap = (v: number) => Math.round(v * 1e4) / 1e4;
+    for (const layer of [0, 1]) {
+      const inner = (layer === 0 ? 1 : -1) * inSign > 0; // z가 0보다 큰 겹인가
+      const z0 = inner ? 0 : -WALL_T / 2, z1 = inner ? WALL_T / 2 : 0;
+      const grid: { lo: number; hi: number; c: Cell }[][] = [];
+      for (let r = 0; r < rows; r++) {
+        const line: { lo: number; hi: number; c: Cell }[] = [];
+        const shift = (r + layer) % 2 ? BRICK_W / 2 : 0;
+        for (let k = 0; -half - shift + k * BRICK_W < half - 1e-3; k++) {
+          const lo = snap(Math.max(-half, -half - shift + k * BRICK_W)), hi = snap(Math.min(half, -half - shift + (k + 1) * BRICK_W));
+          const y0 = snap(r * BRICK_H), y1 = snap((r + 1) * BRICK_H);
+          const poly: Poly = {
+            pts: [[lo, y0], [hi, y0], [hi, y1], [lo, y1]],
+            lab: [r === 0 ? L_FLOOR : 0, hi > half - 1e-3 ? L_END : 0, r === rows - 1 ? L_TOP : 0, lo < -half + 1e-3 ? L_END : 0],
+          };
+          line.push({ lo, hi, c: add(poly, z0, z1, tones[Math.floor(R() * 2.999)], layer ? SURF.brickB : SURF.brickA) });
+        }
+        // 받침: 아래 줄에서 겹치는 벽돌, 옆은 양옆
+        line.forEach((b, k) => {
+          if (k) (b.c.side.push(line[k - 1].c.id), line[k - 1].c.side.push(b.c.id));
+          for (const d of grid[r - 1] ?? []) if (Math.min(b.hi, d.hi) - Math.max(b.lo, d.lo) > 0.05) (b.c.below.push(d.c.id), d.c.above.push(b.c.id));
+        });
+        grid.push(line);
+      }
+    }
+  }
+
+  /** 주인 번호 → 몇 번째 벽인가 */
+  wallOf(id: number) {
+    return id >= LIVE_ID ? id - LIVE_ID : this.cells[id].wall;
+  }
+
+  spec(id: number): WallSpec {
+    return this.specs[this.wallOf(id)];
+  }
+
+  private liveOf(id: number) {
+    return id >= LIVE_ID ? this.lives[id - LIVE_ID] : null;
   }
 
   /**
@@ -468,9 +542,10 @@ export class Walls {
    * 날아가는 조각이어도 그 조각의 제자리 기준으로 바꿔서 그림판에 찍는다(조각을 따라 같이 움직임)
    */
   bloodHit(id: number, point: THREE.Vector3, normal: THREE.Vector3, vel: THREE.Vector3) {
-    if (id === LIVE_ID) return this.live.bloodHit(point, normal, vel);
+    const l = this.liveOf(id);
+    if (l) return l.bloodHit(point, normal, vel);
     const c = this.cells[id];
-    if (!c) return null;
+    if (!c?.skin) return null;
     const w = c.wall;
     _q.copy(c.currQ).invert();
     const ln = _v.copy(normal).applyQuaternion(_q);
@@ -498,7 +573,8 @@ export class Walls {
 
   /** 벽 wall의 u 자리 맨 아래 조각이 제자리에 완전히 붙어 있나 */
   footSolid = (wall: number, u: number) => {
-    if (wall === LIVE) return this.live.footSolid(u);
+    const l = this.lives[wall];
+    if (l) return l.footSolid(u);
     for (const f of this.foot[wall]) {
       if (u < f.lo || u > f.hi) continue;
       const c = this.cells[f.cell];
@@ -509,8 +585,12 @@ export class Walls {
 
   /** 벽을 따라가는 방향(월드) */
   tangent(id: number) {
-    if (id === LIVE_ID) return this.live.tangent;
-    return this.tangents[this.cells[id].wall];
+    return this.tangents[this.wallOf(id)];
+  }
+
+  // 아직 벽 속이거나 바로 앞인가(그림자를 안 드리움)
+  private near(c: Cell, p: THREE.Vector3) {
+    return Math.abs((p.x - c.rest.x) * c.normal.x + (p.z - c.rest.z) * c.normal.z) < 0.6 && Math.abs(p.y - c.rest.y) < 0.6;
   }
 
   private write(c: Cell, p: THREE.Vector3, q: THREE.Quaternion, scale: number, loose: boolean) {
@@ -544,16 +624,18 @@ export class Walls {
   // 세게 꽂힘: 맞은 자리 둘레를 들쭉날쭉하게 깨뜨리고, 받침을 잃은 위쪽은 무너뜨린다.
   // clear·halfU·halfY: 날아온 몸이 지나갈 자리(벽면 기준 반폭) — 이만큼은 꼭 비운다.
   // 깨지거나 무너질 조각 목록을 돌려준다(그 위 금 지우기용)
-  smash(hitId: number, point: THREE.Vector3, vel: THREE.Vector3, strength: number, clear: THREE.Vector3, halfU: number, halfY: number): { rest: THREE.Vector3; rad: number }[] {
-    if (hitId === LIVE_ID) return this.live.smash(point, vel, strength, clear, halfU, halfY);
+  smash(hitId: number, point: THREE.Vector3, vel: THREE.Vector3, strength: number, clear: THREE.Vector3, halfU: number, halfY: number, body?: readonly BodyCap[]): { rest: THREE.Vector3; rad: number }[] {
+    const live = this.liveOf(hitId);
+    if (live) return live.smash(point, vel, strength, clear, halfU, halfY, body);
     const W = tuning.walls;
+    const spec = this.spec(hitId), from = spec.breakFrom, brick = spec.kind === 'brick';
     const hit = this.cells[hitId];
     const wall = hit.wall;
     const pu = wall < 2 ? point.x : point.z;
     const py = point.y;
     const qu = wall < 2 ? clear.x : clear.z;
     const qy = clear.y;
-    const t = Math.min(1, Math.max(0, (strength - W.breakFrom) / Math.max(0.01, 1 - W.breakFrom)));
+    const t = Math.min(1, Math.max(0, (strength - from) / Math.max(0.01, 1 - from)));
     const R = W.breakRadius * (0.85 + 0.4 * t);
     const ph1 = rand(0, Math.PI * 2);
     const ph2 = rand(0, Math.PI * 2);
@@ -572,7 +654,8 @@ export class Walls {
       const th = Math.atan2(dy, du);
       const rr = R * (1 + W.holeJag * (0.6 * Math.sin(3 * th + ph1) + 0.4 * Math.sin(5 * th + ph2)));
       const inClear = Math.abs(c.cu - qu) < halfU + c.rad * 0.5 && Math.abs(c.cy - qy) < halfY + c.rad * 0.5;
-      if (c !== hit && du * du + dy * dy > rr * rr && !inClear) continue;
+      const way = brick && dy < 0 && Math.abs(du) < BRICK_W / 2 + 0.42; // 벽돌: 바닥까지 트여 걸어 지나갈 수 있게
+      if (c !== hit && du * du + dy * dy > rr * rr && !inClear && !way) continue;
       this.burst(c, point, vel, g);
       out.push(c);
       top = Math.max(top, c.cy);
@@ -616,14 +699,17 @@ export class Walls {
   private burst(c: Cell, point: THREE.Vector3, vel: THREE.Vector3, g: Group) {
     const k = tuning.walls.pieceSpeed;
     const speed = vel.length();
+    const brick = this.specs[c.wall].kind === 'brick';
     _v.copy(c.rest).sub(point);
     _v.y *= 0.5;
     _v.normalize();
     this.loosen(c, g);
+    // 벽돌은 한 장씩 제각각 튀어야 줄지어 밀려나지 않는다
+    const go = brick ? rand(0.14, 0.62) : rand(0.3, 0.55);
     _v.set(
-      vel.x * rand(0.3, 0.55) * k + _v.x * rand(1.5, 3.5),
+      vel.x * go * k + _v.x * rand(1.5, 3.5),
       Math.abs(vel.y) * 0.2 + rand(1, 3.5) + _v.y * 2,
-      vel.z * rand(0.3, 0.55) * k + _v.z * rand(1.5, 3.5),
+      vel.z * go * k + _v.z * rand(1.5, 3.5),
     );
     // 비스듬히 맞으면 속도가 벽을 따라 옆으로 향해 벽 밖으로 못 나가고 이웃 사이에 낀다(더미는 통과했는데 구멍이 막혀 보임).
     // 맞은 방향으로 벽을 빠져나가는 속도를 최소 3m/s 보장하고, 다 빠져나갈 때까지 벽 조각과 안 부딪힌다
@@ -633,7 +719,7 @@ export class Walls {
     c.body.setLinvel(_v, true);
     c.ghost = GHOST_MAX;
     c.collider.setCollisionGroups(GHOST_GROUPS);
-    const sp = 4 + speed * 0.3;
+    const sp = (4 + speed * 0.3) * (brick ? 1.3 : 1);
     c.body.setAngvel({ x: rand(-sp, sp), y: rand(-sp, sp), z: rand(-sp, sp) }, true);
   }
 
@@ -733,7 +819,7 @@ export class Walls {
 
   step(dt: number) {
     this.now += dt;
-    this.live.step(dt);
+    for (const l of this.lives) l?.step(dt);
     const S = tuning.smoke;
     for (const c of this.cells) {
       if (c.state === 'doomed') {
@@ -763,10 +849,10 @@ export class Walls {
       c.landCd -= dt;
       if (c.lastVy < -4 && lv.y - c.lastVy > 3.5 && c.landCd <= 0) {
         c.landCd = 0.3;
-        this.onLand?.(c.currP, -c.lastVy);
+        this.onLand?.(c.currP, -c.lastVy, c.wall);
       }
       c.lastVy = lv.y;
-      if (this.onTrail) {
+      if (this.onTrail && (c.id % 3 === 0 || this.specs[c.wall].kind !== 'brick')) {
         c.trailT -= dt;
         const v2 = lv.x * lv.x + lv.y * lv.y + lv.z * lv.z;
         if (c.trailT <= 0 && v2 > S.trailSpeed * S.trailSpeed) {
@@ -794,7 +880,7 @@ export class Walls {
           c.state = 'return';
           c.fromP.copy(c.currP);
           c.fromQ.copy(c.currQ);
-          c.delay = i * RETURN_STAGGER;
+          c.delay = i * Math.min(RETURN_STAGGER, RETURN_ALL / g.cells.length);
         });
         continue;
       }
@@ -818,7 +904,7 @@ export class Walls {
   }
 
   render(alpha: number, dt: number) {
-    this.live.render(alpha);
+    for (const l of this.lives) l?.render(alpha);
     for (const c of this.cells) {
       switch (c.state) {
         case 'intact':
@@ -839,11 +925,11 @@ export class Walls {
         case 'free':
           _p.lerpVectors(c.prevP, c.currP, alpha);
           _q.slerpQuaternions(c.prevQ, c.currQ, alpha);
-          this.write(c, _p, _q, 1, true);
+          this.write(c, _p, _q, this.near(c, _p) ? NO_SHADOW : 1, true);
           break;
         case 'return':
           this.returnPose(c, _p, _q);
-          this.write(c, _p, _q, 1, true);
+          this.write(c, _p, _q, this.near(c, _p) ? NO_SHADOW : 1, true);
           break;
       }
     }
@@ -854,7 +940,7 @@ export class Walls {
   }
 
   reset() {
-    this.live.reset();
+    for (const l of this.lives) l?.reset();
     for (const g of this.groupsPool) {
       g.active = false;
       g.cells.length = 0;

@@ -104,7 +104,7 @@ const DEFS: Record<ParticleKind, KindDef> = {
   spit: { geo: dropGeometry(0.02), color: 0xd4f0ff, max: 160, gravity: 14, drag: 1.4, bounce: -1, grow: -0.45, drop: { emissive: 0x2c4a60, outline: 0.0055, stretch: 0.22 } },
   blood: { geo: dropGeometry(0.019), color: 0xd8262e, max: 160, gravity: 16, drag: 0.8, bounce: -1, grow: -0.2, drop: { emissive: 0x3a0508, outline: 0.0055, stretch: 0.2 } },
   smoke: { geo: smokeGeometry(), color: 0xf3ead8, max: 256, gravity: -0.6, drag: 3.5, bounce: 0.1, grow: 0.5, spin: 0.12, smoke: true },
-  chip: { geo: new THREE.BoxGeometry(0.09, 0.03, 0.05), color: PAL.crate, max: 140, gravity: 18, drag: 0.6, bounce: 0.3, grow: 0 },
+  chip: { geo: new THREE.BoxGeometry(0.09, 0.03, 0.05), color: PAL.crate, max: 140, gravity: 18, drag: 0.6, bounce: 0.3, grow: 0, tint: [0.85, 1.1] },
   rubble: { geo: rockGeometry(0.11, 'dodeca', 11), color: PAL.wall, max: 140, gravity: 18, drag: 0.4, bounce: 0.25, grow: 0, trail: true, vary: 0.45, tint: [0.78, 1.1], floorR: 0.11, fadeOut: 0.6 },
   // 아주 작은 부스러기(3~6cm): 돌 조각 사이 크기를 메운다. 꼬리 없음
   grit: { geo: rockGeometry(0.035, 'octa', 5), color: PAL.grit, max: 300, gravity: 20, drag: 0.5, bounce: 0.3, grow: 0, vary: 0.45, tint: [0.7, 1.15], floorR: 0.035, fadeOut: 0.9 },
@@ -121,6 +121,7 @@ export interface SpawnOpts {
   low?: boolean; // 낮은 우선순위(꼬리 등): 자리가 모자라면 먼저 밀려난다
 }
 
+const NO_HUE = [1, 1, 1] as const;
 const _white = new THREE.Color(1, 1, 1);
 const _up = new THREE.Vector3(0, 1, 0);
 
@@ -141,6 +142,8 @@ class Group {
   trailNext = true;
   /** 다음에 낳는 입자에 붙일 꼬리표(피: 피를 흘린 인형 비트) */
   tagNext = 0;
+  hueNext: readonly [number, number, number] = NO_HUE; // 새로 나는 조각의 색(기본 색에 곱함)
+  private hue: Float32Array;
   private curl: Float32Array; // 축 xyz + 속도
   private v0: Float32Array; // 처음 속력 (소용돌이는 빠를 때만 돈다)
   private low: Uint8Array;
@@ -210,6 +213,7 @@ class Group {
     this.spin = new Float32Array(n * 3);
     this.life = new Float32Array(n);
     this.tag = new Int32Array(n);
+    this.hue = new Float32Array(n * 3).fill(1);
     this.maxLife = new Float32Array(n);
     this.size = new Float32Array(n);
     this.popT = new Float32Array(n);
@@ -286,6 +290,7 @@ class Group {
     }
     if (this.mesh.instanceColor) {
       const t = this.def.tint;
+      this.hue.set(this.hueNext, k);
       this.bright[i] = o?.bright ?? (t ? rand(t[0], t[1]) : 1);
     }
     if (i + 1 > this.high) this.high = i + 1;
@@ -404,7 +409,7 @@ class Group {
       this.mesh.setMatrixAt(live, this.m);
       if (this.mesh.instanceColor) {
         const b = this.bright[i];
-        this.mesh.setColorAt(live, this.c.setRGB(b, b, b));
+        this.mesh.setColorAt(live, this.c.setRGB(b * this.hue[k], b * this.hue[k + 1], b * this.hue[k + 2]));
       }
       live++;
       high = i + 1;
@@ -504,6 +509,14 @@ export class Particles {
 
   // dir 방향 원뿔로 퍼뜨린다
   // trail: 꼬리가 있는 종류(돌 조각)에 연기 꼬리를 달까. 관통 때만 단다(벽꿍 중·착지 때는 없음)
+  /** 이제부터 나는 조각의 색(벽 재질 색). null이면 원래 색으로 */
+  setColor(kind: ParticleKind, color: number | null) {
+    const g = this.groups[kind];
+    if (color === null) return void (g.hueNext = NO_HUE);
+    const a = new THREE.Color(color), b = new THREE.Color(g.def.color);
+    g.hueNext = [a.r / Math.max(0.02, b.r), a.g / Math.max(0.02, b.g), a.b / Math.max(0.02, b.b)];
+  }
+
   burst(kind: ParticleKind, at: THREE.Vector3, dir: THREE.Vector3, count: number, speed: [number, number], spread: number, life: [number, number], size: [number, number] = [1, 1], trail = false) {
     const g = this.groups[kind];
     g.trailNext = trail;

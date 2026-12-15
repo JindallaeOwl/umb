@@ -192,6 +192,16 @@ export const tuning = {
     liveCoarse: 0.62, // 구멍 가장자리 조각 크기(m)
     liveCrack: 0.045, // 구멍 둘레 금이 벌어진 폭(m)
     liveCollapse: 0.75, // 관통 세기가 이보다 세면 구멍 위쪽까지 무너짐(1이면 안 무너짐)
+    brickFrom: 0.8, // 벽돌: 이 세기부터 뚫린다(단단함)
+    brickDmg: 1.5, // 벽돌에 꽂혔을 때 피해 배율
+    brickKeep: 0.55, // 벽돌을 뚫고 남는 속도 비율
+    woodFrom: 0.5, // 나무: 이 세기부터 뚫린다(잘 부서짐)
+    woodDmg: 0.7,
+    woodKeep: 0.85,
+    woodFine: 0.2, // 나무 쪼가리 폭(m)
+    woodJag: 0.28, // 부러진 끝이 들쭉날쭉한 길이(m). 구멍은 날아온 몸 크기 + 이만큼
+    woodSmoke: 0.5, // 나무를 뚫을 때 연기 크기(구멍이 작으니 작게)
+    woodGrain: 4, // 결 방향으로 길쭉한 정도
     breakKeep: 0.7, // 벽을 뚫고 나서 남는 비행 속도 비율
     pieceSpeed: 1, // 벽 조각이 날아가는 세기
     restoreTime: 4, // 구멍이 다시 메워지기까지 (초)
@@ -297,8 +307,11 @@ export const tuning = {
     room: 0.22, // 방 울림 섞는 양
     chargeAir: 0.35, // 차지 '쉬이익' 바람 소리 크기
     chargeClick: 0.35, // 차지 '끼릭끼릭' 태엽 소리 크기
-    wallSlamFrom: 0.15, // 벽꿍 세기가 이 값을 넘으면 묵직한 '쾅'이 섞이기 시작
-    wallBoomFrom: 0.4, // 이 값을 넘으면 폭발 '콰앙'이 섞이기 시작
+    wallSlamFrom: 0.25, // 벽꿍 세기가 이 값을 넘으면 묵직한 '쾅'이 섞이기 시작
+    wallBoomFrom: 0.85, // 벽(나무 빼고)을 이 세기쯤부터 뚫을 때만 폭발 '콰앙'
+    boomGap: 1.5, // 폭발음이 한 번 나면 이 시간(초) 동안은 다시 안 남
+    wallBreakVolume: 1.4, // 벽 재질별 깨지는 소리 크기
+    airPopVolume: 0.4, // 구멍이 뻥 뚫릴 때 공기 '펑' 크기
     soundSpread: 1, // 1 = 맞은 위치에서 소리가 남(좌우 위치), 0 = 화면 정중앙
   },
 };

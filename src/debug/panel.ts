@@ -79,6 +79,9 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   fx.add(f, 'chargeClick', 0, 1, 0.05);
   fx.add(f, 'wallSlamFrom', 0, 1, 0.05);
   fx.add(f, 'wallBoomFrom', 0, 1, 0.05);
+  fx.add(f, 'boomGap', 0, 5, 0.1);
+  fx.add(f, 'wallBreakVolume', 0, 2, 0.05);
+  fx.add(f, 'airPopVolume', 0, 1, 0.05);
   fx.add(f, 'soundSpread', 0, 1, 0.05);
 
   const hd = gui.addFolder('hands');
@@ -205,6 +208,16 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   wa.add(w, 'liveCoarse', 0.3, 1.2, 0.01);
   wa.add(w, 'liveCrack', 0, 0.15, 0.005);
   wa.add(w, 'liveCollapse', 0, 1, 0.05);
+  wa.add(w, 'brickFrom', 0, 1, 0.05);
+  wa.add(w, 'brickDmg', 0.5, 3, 0.1);
+  wa.add(w, 'brickKeep', 0, 1, 0.05);
+  wa.add(w, 'woodFrom', 0, 1, 0.05);
+  wa.add(w, 'woodDmg', 0.1, 2, 0.1);
+  wa.add(w, 'woodKeep', 0, 1, 0.05);
+  wa.add(w, 'woodFine', 0.12, 0.5, 0.01);
+  wa.add(w, 'woodJag', 0.05, 1, 0.01);
+  wa.add(w, 'woodSmoke', 0.2, 1, 0.05);
+  wa.add(w, 'woodGrain', 1, 8, 0.5);
   wa.add(w, 'breakKeep', 0, 1, 0.05);
   wa.add(w, 'pieceSpeed', 0, 2, 0.05);
   wa.add(w, 'restoreTime', 1, 15, 0.5);

@@ -860,6 +860,10 @@ export class Dummy {
     this.preVel.copy(v);
     this.brain?.knife.drop(v); // 날아가면 칼을 놓친다
     this.pickFlyStyle(v);
+    if (this.slipT > 0) {
+      this.slipT = 0;
+      this.collider.setCollisionGroups(GROUPS.dummy);
+    }
   }
 
   // 필살 한 방: 중력·감속 없이 머리부터 일직선, 빠르게 빙글
@@ -943,6 +947,49 @@ export class Dummy {
     const r = this.capsule.rotation();
     _v.set(0, 1, 0).applyQuaternion(_q.set(r.x, r.y, r.z, r.w));
     return this.capR + this.capHalf * Math.abs(_v.dot(n));
+  }
+
+  private caps = this.makeCaps();
+  private makeCaps() {
+    return Array.from({ length: 8 }, () => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0 }));
+  }
+
+  /** 지금 보이는 자세의 몸을 캡슐 8개로(월드). 나무 벽에 몸 모양 구멍을 낼 때 쓴다 */
+  silhouette() {
+    const { sp, k, caps } = this;
+    const T = sp.torso;
+    this.root.updateMatrixWorld(true);
+    const set = (i: number, part: number, ay: number, by: number, r: number, fromBone = false) => {
+      const m = (fromBone ? this.parts[part].mesh : this.parts[part].pivot).matrixWorld;
+      caps[i].a.set(0, ay * k, 0).applyMatrix4(m);
+      caps[i].b.set(0, by * k, 0).applyMatrix4(m);
+      caps[i].r = r * k;
+    };
+    set(0, 0, 0, 0, sp.pelvisR, true);
+    set(1, 1, 0.05, sp.shoulder[1] - sp.hip[1] - 0.16, (T.r0 + T.r1) / 2 * 0.95);
+    set(2, 2, sp.headR * 0.2, sp.chin ? -sp.chin.drop : 0, sp.headR, true);
+    set(3, 3, 0, -sp.armLen, sp.armR[0] + 0.015);
+    set(4, 4, 0, -sp.armLen, sp.armR[0] + 0.015);
+    set(5, 5, 0, -sp.legLen, sp.legR[0] + 0.015);
+    set(6, 6, 0, -sp.legLen, sp.legR[0] + 0.015);
+    // 어깨(좌우로 누운 캡슐)
+    const sh = this.parts[1].pivot.matrixWorld, sy = (T.shY - sp.hip[1] - 0.1) * k;
+    caps[7].a.set(-T.shX * k, sy, 0).applyMatrix4(sh);
+    caps[7].b.set(T.shX * k, sy, 0).applyMatrix4(sh);
+    caps[7].r = T.shR * k;
+    // 그린 자리는 물리보다 한 박자 늦다 → 캡슐 자리로 맞춘다
+    const c = this.capsule.translation();
+    _v.setFromMatrixPosition(this.root.matrixWorld);
+    _v2.set(c.x - _v.x, c.y - _v.y, c.z - _v.z);
+    for (const x of caps) (x.a.add(_v2), x.b.add(_v2));
+    return caps;
+  }
+
+  private slipT = 0;
+  /** 잠깐 부서지는 벽과 안 부딪힌다(몸 모양 구멍을 빠져나가는 동안) */
+  slipWall(t: number) {
+    this.slipT = t;
+    this.collider.setCollisionGroups(GROUPS.dummySlip);
   }
 
   // 비행 중 속도를 직접 깎는다(사물을 부술 때)
@@ -1139,6 +1186,7 @@ export class Dummy {
     if (this.state === 'flying') {
       const v = this.capsule.linvel();
       this.preVel.set(v.x, v.y, v.z);
+      if (this.slipT > 0 && (this.slipT -= 1 / 60) <= 0) this.collider.setCollisionGroups(this.superFly ? GROUPS.dummySuper : GROUPS.dummy);
       if (this.flyStyle !== 'flail') this.steerFlight(1 / 60);
     }
   }

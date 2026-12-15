@@ -3,7 +3,7 @@ import type { Loop } from '../core/loop';
 import type { Graphics } from '../render/renderer';
 import type { CameraFX } from './shake';
 import type { Particles } from './particles';
-import type { Sfx } from './audio';
+import type { Sfx, WallSound } from './audio';
 import { tuning } from '../debug/tuning';
 import { clamp, lerp } from '../core/pool';
 
@@ -20,6 +20,7 @@ export interface ImpactInfo {
   dust?: boolean; // 몸을 맞았을 때: 옷에서 먼지가 퍽
   quick?: boolean; // 그냥 싸대기(멱살 잡고 차지한 게 아님): 히트스톱 없이 경쾌하게
   mute?: boolean; // 연출만 하고 소리는 내지 않는다(사물을 칠 때: 따귀 소리 대신 부서지는 소리만)
+  broke?: WallSound; // 뚫은 벽 재질(아주 세면 폭발음까지)
   source?: number; // 피를 흘린 인형들(비트: 1 << 인형 id). 제 몸에는 피가 안 묻는다
 }
 
@@ -78,7 +79,7 @@ export class Impact {
     // 10. 사운드
     if (info.mute) return;
     if (kind === 'slap') this.sfx.slap(s, point);
-    else if (kind === 'wall' || kind === 'floor') this.sfx.thud(s, point);
+    else if (kind === 'wall' || kind === 'floor') this.sfx.thud(s, point, info.broke);
     else if (kind === 'chain') {
       this.sfx.slap(s * 0.7, point);
       this.sfx.thud(s, point);
