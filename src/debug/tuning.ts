@@ -188,6 +188,10 @@ export const tuning = {
     collapseMin: 1.2, // 뚫기 시작하는 세기일 때 구멍 위로 무너지는 높이(m). 아주 세면 꼭대기까지
     collapseDelay: 0.05, // 무너질 때 높이 1m마다 늦게 떨어지는 시간(아래부터 우르르)
     collapseKick: 4, // 가장 세게 뚫을 때 무너지는 조각을 날아간 쪽으로 더 미는 속도(m/s). 약하면 거의 수직
+    liveFine: 0.27, // 실시간 벽(정면): 맞은 자리 조각 크기(m)
+    liveCoarse: 0.62, // 구멍 가장자리 조각 크기(m)
+    liveCrack: 0.045, // 구멍 둘레 금이 벌어진 폭(m)
+    liveCollapse: 0.75, // 관통 세기가 이보다 세면 구멍 위쪽까지 무너짐(1이면 안 무너짐)
     breakKeep: 0.7, // 벽을 뚫고 나서 남는 비행 속도 비율
     pieceSpeed: 1, // 벽 조각이 날아가는 세기
     restoreTime: 4, // 구멍이 다시 메워지기까지 (초)

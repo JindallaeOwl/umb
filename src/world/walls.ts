@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { RAPIER, GROUPS, G, groups, type Physics, type Owner } from '../physics/world';
-import { toonVertexMat, regOutline } from '../render/toon';
 import { rand } from '../core/pool';
-import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
-import { WALL_BLOOD_FRAG, WALL_BLOOD_OUT } from '../fx/wallBlood';
 import { bloodColor, bloodDry } from '../fx/bloodShape';
+import { WALL_COLOR, BAND_COLOR, WALL_H, WALL_T, BAND_H, TEX_W, clip, centroid, wallMeshes, type Poly, type V2 } from './wallShared';
+import { LiveWall, LIVE_ID } from './liveWall';
+
+export { WALL_COLOR, BAND_COLOR, WALL_H, WALL_T };
 
 // 부서지는 벽: 방 벽 4면을 불규칙한 다각형 조각(보로노이)으로 미리 쪼개 둔다(실시간으로 쪼개지 않음).
 // - 세게 꽂히면 맞은 자리 둘레를 들쭉날쭉한 반경으로 깨뜨려 매번 모양이 다른 구멍이 난다
@@ -16,18 +17,13 @@ import { bloodColor, bloodDry } from '../fx/bloodShape';
 // 외곽선: 붙어 있는 조각은 벽면 안에서만(옆으로만) 부풀려 이웃 조각 속에 숨긴다 → 이음매에는 선이 없고
 // 구멍 테두리·벽 윗단에만 선이 보인다. 떨어져 나간 조각은 사방으로 부풀려 온전한 외곽선.
 
-export const WALL_COLOR = PAL.wall;
-export const BAND_COLOR = PAL.band;
-export const WALL_H = 6;
-export const WALL_T = 1;
-const BAND_H = 1.1;
 const CELL = 0.9; // 조각 평균 크기(m)
 const BAND_CELL = 1.05;
 const RETURN_DUR = 0.42;
 const RETURN_STAGGER = 0.05;
 const POP_DUR = 0.22;
-const TEX_W = 128; // 데이터 텍스처 폭(텍셀). 조각 하나에 2텍셀(위치+크기, 회전)
 const MAX_GROUPS = 24;
+const LIVE = 0; // 실시간으로 쪼개지는 벽(정면)
 const OCCUPY_GROUPS = groups(0xffff, G.PLAYER | G.DUMMY | G.RAGDOLL);
 const DEBRIS_OWNER: Owner = { kind: 'debris' };
 // 막 무너지기 시작한 조각: 벽에서 다 빠져나올 때까지 붙어 있는 벽 조각과는 부딪히지 않는다(이웃 사이에 쐐기처럼 끼지 않게).
@@ -98,55 +94,6 @@ const _v = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 // ── 보로노이 ─────────────────────────────────
-type V2 = [number, number];
-interface Poly {
-  pts: V2[];
-  lab: number[]; // lab[k]: pts[k] → pts[k+1] 변의 꼬리표
-}
-
-// 반평면 nx*x + ny*y <= c 쪽만 남긴다. 새로 생기는 변은 label
-function clip(poly: Poly, nx: number, ny: number, c: number, label: number): Poly {
-  const pts: V2[] = [];
-  const lab: number[] = [];
-  const n = poly.pts.length;
-  for (let k = 0; k < n; k++) {
-    const A = poly.pts[k];
-    const B = poly.pts[(k + 1) % n];
-    const l = poly.lab[k];
-    const da = nx * A[0] + ny * A[1] - c;
-    const db = nx * B[0] + ny * B[1] - c;
-    const inA = da <= 0;
-    const inB = db <= 0;
-    if (inA) {
-      pts.push(A);
-      lab.push(l);
-    }
-    if (inA !== inB) {
-      const t = da / (da - db);
-      pts.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]);
-      lab.push(inA ? label : l);
-    }
-  }
-  return { pts, lab };
-}
-
-function centroid(poly: Poly): [number, number, number] {
-  let a = 0;
-  let cx = 0;
-  let cy = 0;
-  const n = poly.pts.length;
-  for (let k = 0; k < n; k++) {
-    const [x0, y0] = poly.pts[k];
-    const [x1, y1] = poly.pts[(k + 1) % n];
-    const cr = x0 * y1 - x1 * y0;
-    a += cr;
-    cx += (x0 + x1) * cr;
-    cy += (y0 + y1) * cr;
-  }
-  a *= 0.5;
-  return [cx / (6 * a), cy / (6 * a), a];
-}
-
 // 언제나 같은 모양이 나오게 고정 씨앗 난수
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -200,6 +147,8 @@ function voronoi(u0: number, u1: number, y0: number, y1: number, cols: number, r
 }
 
 export class Walls {
+  /** 맞은 순간에 쪼개지는 벽(시험판): 정면 벽 */
+  readonly live: LiveWall;
   readonly cells: Cell[] = [];
   private byWall: Cell[][] = [[], [], [], []];
   private tangents: THREE.Vector3[] = [];
@@ -261,6 +210,7 @@ export class Walls {
       this.bases.push(base.clone());
       const inSign = normal0.dot(normal) > 0 ? 1 : -1;
       this.inner.push(inSign);
+      if (wall === LIVE) return; // 정면은 liveWall.ts가 맡는다
       const bloodUv = (w: number[], face: number) => [
         (( w[0] - base.x) * tangent.x + (w[2] - base.z) * tangent.z + half) / (half * 2),
         (wall * WALL_H + w[1]) / (WALL_H * 4),
@@ -493,21 +443,6 @@ export class Walls {
     for (let i = 0; i < MAX_GROUPS; i++)
       this.groupsPool.push({ active: false, cells: [], brokenAt: 0, returning: -1, center: new THREE.Vector3(), normal: new THREE.Vector3(), push: -1, power: 0 });
 
-    const glsl = /* glsl */ `
-      uniform highp sampler2D cellTex;
-      attribute float cell;
-      vec4 cellP;
-      vec4 cellQ;
-      void fetchCell() {
-        int i = int(cell + 0.5) * 2;
-        ivec2 uv = ivec2(i % ${TEX_W}, i / ${TEX_W});
-        cellP = texelFetch(cellTex, uv, 0);
-        cellQ = texelFetch(cellTex, uv + ivec2(1, 0), 0);
-      }
-      vec3 qrot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
-    `;
-    const tex = this.tex;
-
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
@@ -515,86 +450,17 @@ export class Walls {
     geo.setAttribute('cell', new THREE.Float32BufferAttribute(cid, 1));
     geo.setAttribute('restPos', new THREE.Float32BufferAttribute(rpos, 3));
     geo.setAttribute('blood', new THREE.Float32BufferAttribute(bl, 3));
-    const mat = toonVertexMat().clone();
-    const bloodU = this.bloodU;
-    mat.onBeforeCompile = (sh) => {
-      sh.uniforms.cellTex = { value: tex };
-      Object.assign(sh.uniforms, bloodU);
-      sh.fragmentShader = sh.fragmentShader
-        .replace(
-          '#include <common>',
-          '#include <common>\nvarying vec3 vBlood;\nuniform sampler2D uBloodTex;\nuniform vec3 uBloodColor;\nuniform vec3 uBloodDry;',
-        )
-        .replace('#include <color_fragment>', '#include <color_fragment>\n' + WALL_BLOOD_FRAG)
-        .replace('#include <opaque_fragment>', WALL_BLOOD_OUT + '\n#include <opaque_fragment>');
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\n' + glsl + '\nattribute vec3 restPos;\nattribute vec3 blood;\nvarying vec3 vBlood;')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvBlood = blood;')
-        .replace('#include <beginnormal_vertex>', 'fetchCell();\nvec3 objectNormal = qrot(cellQ, normal);')
-        // 제자리에 붙어 있으면(크기 -1) 미리 계산한 월드 좌표 그대로 → 이웃과 틈이 생기지 않는다
-        .replace('#include <begin_vertex>', 'vec3 transformed = cellP.w == -1.0 ? restPos : qrot(cellQ, position * abs(cellP.w)) + cellP.xyz;');
-    };
-    mat.customProgramCacheKey = () => 'wallcells';
-    // 그림자: 떨어져 나간 조각만 드리운다(붙어 있는 벽은 예전처럼 그림자 없음)
-    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-    depth.onBeforeCompile = (sh) => {
-      sh.uniforms.cellTex = { value: tex };
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\n' + glsl)
-        .replace('#include <begin_vertex>', 'fetchCell();\nvec3 transformed = cellP.w < 0.0 ? vec3(0.0, -1e4, 0.0) : qrot(cellQ, position * cellP.w) + cellP.xyz;');
-    };
-    depth.customProgramCacheKey = () => 'wallcells-depth';
-    // 조각 면에 줄무늬 그림자(여드름)가 져서 그림자 맵에 그릴 때만 깊이를 살짝 뒤로 민다
-    depth.polygonOffset = true;
-    depth.polygonOffsetFactor = 4;
-    depth.polygonOffsetUnits = 10;
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.customDepthMaterial = depth;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-
     const ogeo = new THREE.BufferGeometry();
     ogeo.setAttribute('position', new THREE.Float32BufferAttribute(oPos, 3));
     ogeo.setAttribute('normal', new THREE.Float32BufferAttribute(oNrm, 3));
     ogeo.setAttribute('cell', new THREE.Float32BufferAttribute(oCid, 1));
     ogeo.setIndex(oIdx);
-    const omat = new THREE.ShaderMaterial({
-      uniforms: { cellTex: { value: tex }, thickness: { value: 0.025 }, color: { value: new THREE.Color(0x15151a) } },
-      vertexShader:
-        glsl +
-        /* glsl */ `
-        uniform float thickness;
-        void main() {
-          fetchCell();
-          vec3 p = position;
-          vec3 n = normal;
-          if (cellP.w < 0.0) {
-            // 붙어 있는 조각: 벽면 안에서만 옆으로 부풀리고, 앞뒤는 5mm 안으로 넣어 이웃 조각 속에 숨긴다
-            n = vec3(n.xy, 0.0);
-            float l = length(n);
-            n = l > 1e-4 ? n / l : vec3(0.0);
-            p.z *= 0.99;
-          }
-          vec3 wp = qrot(cellQ, p * abs(cellP.w)) + cellP.xyz;
-          vec4 mv = viewMatrix * vec4(wp, 1.0);
-          vec3 vn = mat3(viewMatrix) * qrot(cellQ, n); // n은 단위 벡터이거나 0
-          mv.xyz += vn * thickness * clamp(-mv.z * 0.3, 0.7, 3.0);
-          gl_Position = projectionMatrix * mv;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 color;
-        void main() { gl_FragColor = vec4(color, 1.0); }
-      `,
-      side: THREE.BackSide,
-    });
-    const outline = new THREE.Mesh(ogeo, regOutline(omat));
-    outline.frustumCulled = false;
-    outline.castShadow = false;
-    outline.receiveShadow = false;
-    scene.add(outline);
+    wallMeshes(scene, this.tex, geo, ogeo, this.bloodU);
+    const [lb, ln, lt] = defs[LIVE];
+    this.live = new LiveWall(phys, scene, half, LIVE, lb, ln, lt, this.bloodU);
+    this.live.onRestore = (...a) => this.onRestore?.(...a);
+    this.live.onTrail = (...a) => this.onTrail?.(...a);
+    this.live.onLand = (...a) => this.onLand?.(...a);
   }
 
   /**
@@ -602,6 +468,7 @@ export class Walls {
    * 날아가는 조각이어도 그 조각의 제자리 기준으로 바꿔서 그림판에 찍는다(조각을 따라 같이 움직임)
    */
   bloodHit(id: number, point: THREE.Vector3, normal: THREE.Vector3, vel: THREE.Vector3) {
+    if (id === LIVE_ID) return this.live.bloodHit(point, normal, vel);
     const c = this.cells[id];
     if (!c) return null;
     const w = c.wall;
@@ -631,6 +498,7 @@ export class Walls {
 
   /** 벽 wall의 u 자리 맨 아래 조각이 제자리에 완전히 붙어 있나 */
   footSolid = (wall: number, u: number) => {
+    if (wall === LIVE) return this.live.footSolid(u);
     for (const f of this.foot[wall]) {
       if (u < f.lo || u > f.hi) continue;
       const c = this.cells[f.cell];
@@ -641,6 +509,7 @@ export class Walls {
 
   /** 벽을 따라가는 방향(월드) */
   tangent(id: number) {
+    if (id === LIVE_ID) return this.live.tangent;
     return this.tangents[this.cells[id].wall];
   }
 
@@ -675,7 +544,8 @@ export class Walls {
   // 세게 꽂힘: 맞은 자리 둘레를 들쭉날쭉하게 깨뜨리고, 받침을 잃은 위쪽은 무너뜨린다.
   // clear·halfU·halfY: 날아온 몸이 지나갈 자리(벽면 기준 반폭) — 이만큼은 꼭 비운다.
   // 깨지거나 무너질 조각 목록을 돌려준다(그 위 금 지우기용)
-  smash(hitId: number, point: THREE.Vector3, vel: THREE.Vector3, strength: number, clear: THREE.Vector3, halfU: number, halfY: number): Cell[] {
+  smash(hitId: number, point: THREE.Vector3, vel: THREE.Vector3, strength: number, clear: THREE.Vector3, halfU: number, halfY: number): { rest: THREE.Vector3; rad: number }[] {
+    if (hitId === LIVE_ID) return this.live.smash(point, vel, strength, clear, halfU, halfY);
     const W = tuning.walls;
     const hit = this.cells[hitId];
     const wall = hit.wall;
@@ -863,6 +733,7 @@ export class Walls {
 
   step(dt: number) {
     this.now += dt;
+    this.live.step(dt);
     const S = tuning.smoke;
     for (const c of this.cells) {
       if (c.state === 'doomed') {
@@ -947,6 +818,7 @@ export class Walls {
   }
 
   render(alpha: number, dt: number) {
+    this.live.render(alpha);
     for (const c of this.cells) {
       switch (c.state) {
         case 'intact':
@@ -982,6 +854,7 @@ export class Walls {
   }
 
   reset() {
+    this.live.reset();
     for (const g of this.groupsPool) {
       g.active = false;
       g.cells.length = 0;

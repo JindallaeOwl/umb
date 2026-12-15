@@ -391,8 +391,13 @@ export class Game {
 
   // 떨어지는 벽 조각이 서 있는 허수아비 머리에 쿵: 얼얼(별) + 휘청. 조각은 튕겨 나간다(플레이어는 그냥 통과)
   private rubbleBonk() {
-    for (const c of this.walls.cells) {
-      if (c.state !== 'free' || c.bonked) continue;
+    this.bonk(this.walls.cells);
+    this.bonk(this.walls.live.pieces);
+  }
+
+  private bonk(list: readonly { state: string; bonked: boolean; body: RAPIER.RigidBody | null; currP: THREE.Vector3 }[]) {
+    for (const c of list) {
+      if (c.state !== 'free' || c.bonked || !c.body) continue;
       const v = c.body.linvel();
       if (v.y > -3) continue;
       for (const d of this.dummies) {

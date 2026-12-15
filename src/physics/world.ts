@@ -63,6 +63,10 @@ export class Physics {
     this.owners.set(collider.handle, owner);
   }
 
+  disown(collider: RAPIER.Collider) {
+    this.owners.delete(collider.handle);
+  }
+
   ownerOf(handle: number): Owner | undefined {
     return this.owners.get(handle);
   }

@@ -201,6 +201,10 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   wa.add(w, 'collapseMin', 0, 6, 0.1);
   wa.add(w, 'collapseDelay', 0, 0.3, 0.01);
   wa.add(w, 'collapseKick', 0, 10, 0.1);
+  wa.add(w, 'liveFine', 0.15, 0.8, 0.01);
+  wa.add(w, 'liveCoarse', 0.3, 1.2, 0.01);
+  wa.add(w, 'liveCrack', 0, 0.15, 0.005);
+  wa.add(w, 'liveCollapse', 0, 1, 0.05);
   wa.add(w, 'breakKeep', 0, 1, 0.05);
   wa.add(w, 'pieceSpeed', 0, 2, 0.05);
   wa.add(w, 'restoreTime', 1, 15, 0.5);

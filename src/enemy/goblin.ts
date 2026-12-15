@@ -518,7 +518,15 @@ export class GoblinBrain {
     const p = restPose(this.d.sp.idleArm);
     const G = tuning.goblin;
     // 기본 싸움 자세: 낮게 웅크리고 칼끝을 앞으로 까딱까딱
+    const armed = this.knife.held;
     const guard = () => {
+      if (!armed) {
+        // 맨손: 이제 박치기뿐이라 머리를 내밀고 두 팔은 힘 빼고 옆에 늘어뜨린다
+        p.uL = p.uR = -0.12;
+        p.oL = p.oR = 0.5;
+        p.tp = 0.22; p.hp = -0.2; p.lo = 0.08;
+        return;
+      }
       p.uL = 0.5; p.oL = 0.75;
       p.uR = 0.75; p.oR = 0.4;
       p.knife = -0.95 + Math.sin(this.time * 9) * 0.16;
@@ -547,6 +555,12 @@ export class GoblinBrain {
         p.tp += Math.max(0, fwd) * 0.12 * m;
         p.uL += s * 0.35 * m;
         p.oL += up * 0.12 * m;
+        if (!armed) {
+          // 빈손이면 두 팔을 번갈아 덜렁덜렁
+          p.uL = -0.12 + s * 0.6 * m;
+          p.uR = -0.12 - s * 0.6 * m;
+          p.oR = p.oL;
+        }
         p.tr = Math.sin(this.time * 5) * 0.03 * (1 - m);
         break;
       }
@@ -555,8 +569,9 @@ export class GoblinBrain {
         const u = clamp((t - 0.1) / 0.32, 0, 1);
         p.sy = key(t, [0, 0.95], [0.1, 0.74], [0.2, 1.22], [0.42, 0.82], [0.6, 0.96]);
         p.dy = Math.sin(Math.PI * u) * 0.34;
-        p.uR = key(t, [0, 0.75], [0.1, 0.2], [0.2, 2.9], [0.48, 2.7], [0.6, 1]);
-        p.uL = key(t, [0, 0.5], [0.1, 0.1], [0.2, 2.6], [0.45, 2.2], [0.6, 0.6]);
+        const u0 = p.uL, r0 = p.uR;
+        p.uR = key(t, [0, r0], [0.1, 0.2], [0.2, 2.9], [0.48, 2.7], [0.6, armed ? 1 : r0]);
+        p.uL = key(t, [0, u0], [0.1, 0.1], [0.2, 2.6], [0.45, 2.2], [0.6, armed ? 0.6 : u0]);
         p.oL = 0.9; p.oR = 0.6;
         p.knife = key(t, [0, -0.95], [0.2, 0], [0.45, 0], [0.6, -0.95]);
         p.lo = 0.08 + Math.sin(Math.PI * u) * 0.4;
@@ -575,6 +590,12 @@ export class GoblinBrain {
         p.oR = 0.5;
         p.uL = 1.2 + Math.sin(t * 11) * 0.3;
         p.oL = 1.0;
+        if (!armed) {
+          // 빈손이면 두 팔을 번쩍 들고 번갈아 흔든다
+          p.uL = 2.4 + Math.sin(t * 22) * 0.4;
+          p.uR = 2.4 - Math.sin(t * 22) * 0.4;
+          p.oL = p.oR = 0.6;
+        }
         p.roll = Math.sin(t * 11) * 0.13;
         p.hr = -Math.sin(t * 11) * 0.28;
         p.hp = -0.25;
@@ -790,6 +811,12 @@ export class GoblinBrain {
         p.uR = 1.3 + Math.sin(t * 34) * 0.5 * k;
         p.uL = 1.3 + Math.sin(t * 34 + 2.2) * 0.7 * k;
         p.oL = 0.35; p.oR = 0.2;
+        if (!armed) {
+          // 붙잡을 칼이 없으니 팔을 벌리고 휘청
+          p.uL = -0.12 + (1 + Math.sin(t * 26) * 0.7) * k;
+          p.uR = -0.12 + (1 + Math.sin(t * 26 + 2.2) * 0.7) * k;
+          p.oL = p.oR = 0.5 + 0.7 * k;
+        }
         p.knife = -0.95 + key(t, [0, -Math.PI * 4], [0.5, 0]);
         p.lL = Math.sin(t * 30) * 0.4 * k; p.lR = -p.lL;
         p.dy = Math.abs(Math.sin(t * 15)) * 0.09 * k;
@@ -801,8 +828,8 @@ export class GoblinBrain {
         guard();
         p.tp = key(t, [0, 0.1], [0.06, -0.3], [0.3, 0.16]);
         p.sy = key(t, [0, 0.95], [0.06, 0.86], [0.3, 0.95]);
-        p.oL = key(t, [0, 0.75], [0.06, 1.2], [0.3, 0.75]);
-        p.oR = key(t, [0, 0.4], [0.06, 0.9], [0.3, 0.4]);
+        p.oL = key(t, [0, 0.75], [0.06, 1.2], [0.3, armed ? 0.75 : 0.5]);
+        p.oR = key(t, [0, 0.4], [0.06, armed ? 0.9 : 1.2], [0.3, armed ? 0.4 : 0.5]);
         break;
     }
     return p;
