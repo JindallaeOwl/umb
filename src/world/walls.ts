@@ -5,6 +5,7 @@ import { rand } from '../core/pool';
 import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
 import { WALL_BLOOD_FRAG, WALL_BLOOD_OUT } from '../fx/wallBlood';
+import { bloodColor, bloodDry } from '../fx/bloodShape';
 
 // 부서지는 벽: 방 벽 4면을 불규칙한 다각형 조각(보로노이)으로 미리 쪼개 둔다(실시간으로 쪼개지 않음).
 // - 세게 꽂히면 맞은 자리 둘레를 들쭉날쭉한 반경으로 깨뜨려 매번 모양이 다른 구멍이 난다
@@ -208,10 +209,8 @@ export class Walls {
   // 벽 핏자국 그림판(game이 넣어 줌)과 색. 셰이더가 조각의 제자리 좌표로 읽는다
   readonly bloodU = {
     uBloodTex: { value: null as THREE.Texture | null },
-    uBloodColor: { value: new THREE.Color(0xc41f2a) },
-    uBloodRimColor: { value: new THREE.Color(0x7e0d15) },
-    uBloodDry: { value: new THREE.Color(0xa01a22) },
-    uBloodRim: { value: 0.006 },
+    uBloodColor: bloodColor,
+    uBloodDry: bloodDry,
   };
   private groupsPool: Group[] = [];
   private now = 0;
@@ -517,7 +516,7 @@ export class Walls {
       sh.fragmentShader = sh.fragmentShader
         .replace(
           '#include <common>',
-          '#include <common>\nvarying vec3 vBlood;\nuniform sampler2D uBloodTex;\nuniform vec3 uBloodColor;\nuniform vec3 uBloodRimColor;\nuniform vec3 uBloodDry;\nuniform float uBloodRim;',
+          '#include <common>\nvarying vec3 vBlood;\nuniform sampler2D uBloodTex;\nuniform vec3 uBloodColor;\nuniform vec3 uBloodDry;',
         )
         .replace('#include <color_fragment>', '#include <color_fragment>\n' + WALL_BLOOD_FRAG)
         .replace('#include <opaque_fragment>', WALL_BLOOD_OUT + '\n#include <opaque_fragment>');

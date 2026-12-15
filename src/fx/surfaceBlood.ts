@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
-import { BLOOD_SHAPE_GLSL, BLOOD_LIFE } from './bloodShape';
+import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, bloodColor, bloodDry, bloodFlow } from './bloodShape';
 
 // 기둥·상자·의자에 묻는 피: 물체 자기 좌표에 핏자국 목록을 두고, 물체 셰이더가 직접 모양을 계산해 칠한다(드로우콜 0).
 // 자기 좌표라 물체가 굴러가도, 부서져 조각이 날아가도 피가 붙은 채 따라가고, 맞은 면 밖으로는 안 나간다.
@@ -14,10 +14,8 @@ const PER = 4; // 핏자국 하나에 vec4 4개
 export const sbShared = {
   uSbTime: { value: 0 },
   uSbGrow: { value: 0.22 },
-  uSbColor: { value: new THREE.Color(0xc41f2a) },
-  uSbRimColor: { value: new THREE.Color(0x7e0d15) },
-  uSbDry: { value: new THREE.Color(0xa01a22) },
-  uSbRim: { value: 0.006 },
+  uSbColor: bloodColor,
+  uSbDry: bloodDry,
 };
 
 const _ex = new THREE.Vector3();
@@ -58,7 +56,7 @@ export class BloodSlots {
     d[i * PER].set(pos.x, pos.y, pos.z, R);
     d[i * PER + 1].set(n.x, n.y, n.z, sbShared.uSbTime.value);
     d[i * PER + 2].set(_ey.x, _ey.y, _ey.z, Math.floor(rand(0, 1000)));
-    d[i * PER + 3].set(Math.min(1, hs / 5), ang, drip, 0);
+    d[i * PER + 3].set(bloodFlow(hs, vel.dot(n)), ang, drip, 0);
   }
 
   clear() {
@@ -82,9 +80,7 @@ const FRAG_UNIFORMS = /* glsl */ `
   uniform float uSbTime;
   uniform float uSbGrow;
   uniform vec3 uSbColor;
-  uniform vec3 uSbRimColor;
   uniform vec3 uSbDry;
-  uniform float uSbRim;
   ${BLOOD_SHAPE_GLSL}
 `;
 const FRAG_HEAD = FRAG_UNIFORMS + /* glsl */ `
@@ -101,11 +97,10 @@ function fragBody(pos: string, nrm: string, curved: boolean) {
     ? 'dot(sn, s1.xyz) < 0.3 || abs(dot(q, s1.xyz)) > 0.6 * s0.w'
     : 'dot(sn, s1.xyz) < 0.9 || abs(dot(q, s1.xyz)) > 0.025';
   return /* glsl */ `
-  float sbRimA = 0.0, sbInA = 0.0;
-  vec3 sbFresh = uSbColor;
+  float sbInA = 0.0, sbDry = 0.0;
   if (uSbN > 0) {
     bGrow = uSbGrow;
-    float bd = 1e3, bdd = 1e3, bdry = 0.0;
+    float bd = 1e3;
     vec3 sn = normalize(${nrm});
     for (int i = 0; i < ${SB_MAX}; i++) {
       if (i >= uSbN) break;
@@ -123,30 +118,29 @@ function fragBody(pos: string, nrm: string, curved: boolean) {
       vec3 ey = s2.xyz;
       vec3 ex = cross(ey, s1.xyz);
       vec2 p = vec2(dot(q, ex), dot(q, ey)) / max(fade, 0.001);
-      if (abs(p.x) > 1.3 * R || p.y > 1.3 * R || p.y < -1.3 * R - s3.z) continue;
+      if (abs(p.x) > ${BLOOD_EXT.toFixed(2)} * R || p.y > ${BLOOD_EXT.toFixed(2)} * R || p.y < -${BLOOD_EXT.toFixed(2)} * R - s3.z) continue;
       bSEED = floor(s2.w + 0.5);
+      bMinW = 0.002 / R;
       float ca = cos(s3.y), sa = sin(s3.y);
       vec2 pr = vec2(ca * p.x + sa * p.y, -sa * p.x + ca * p.y) / R;
-      vec2 sh = bShape(pr, age, s3.x) * R;
-      sh.x = bDrips(p, sh.x, R, s3.z, age);
-      sh *= max(fade, 0.001);
-      if (min(sh.x, sh.y) < min(bd, bdd)) bdry = smoothstep(2.0, 14.0, age);
-      bd = min(bd, sh.x);
-      bdd = min(bdd, sh.y);
+      float d = bDrips(p, bShape(pr, age, s3.x) * R, R, s3.z, age);
+      d *= max(fade, 0.001);
+      if (d < bd) {
+        bd = d;
+        sbDry = bDryness(age);
+      }
+      if (bd < -0.02) break; // 이미 자국 안쪽이면 더 볼 필요 없다
     }
     // 비스듬히 멀리서 보면 폭이 커져 번지므로 상한
     float bfw = min(max(fwidth(bd), 1e-4), 0.01);
-    sbRimA = 1.0 - smoothstep(-bfw, bfw, bd);
-    sbInA = 1.0 - smoothstep(-bfw, bfw, min(bd + uSbRim, bdd));
-    sbFresh = mix(uSbColor, uSbDry, bdry);
+    sbInA = 1.0 - smoothstep(-bfw, bfw, bd);
   }
 `;
 }
 const FRAG_BODY = fragBody('vSbP', 'vSbN', false);
 // 바닥·벽 피처럼 조명을 받지 않은 색으로 덮는다
 const FRAG_OUT = /* glsl */ `
-  outgoingLight = mix(outgoingLight, uSbRimColor, sbRimA);
-  outgoingLight = mix(outgoingLight, sbFresh, sbInA);
+  outgoingLight = mix(outgoingLight, mix(uSbColor, uSbDry, sbDry), sbInA);
 `;
 
 /** 이미 위치·법선 varying이 있는 셰이더(인형 몸)에 끼울 조각들 */

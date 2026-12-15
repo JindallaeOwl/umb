@@ -239,7 +239,9 @@ export const tuning = {
     bloodBruiseFull: 2, // 이만큼 쌓이면 피가 가장 많이
     bloodSize: 1, // 바닥 핏자국 크기 배율
     bloodGrow: 0.22, // 핏자국이 퍼지는 시간(초)
-    bloodRim: 0.03, // 핏자국 진한 테두리 굵기 (0이면 테두리 없음)
+    bloodPool: 0.35, // 바닥 피가 겹칠 때 웅덩이로 번지는 정도 (0이면 튄 자국만)
+    bloodColor: '#b3141f', // 묻은 피 색
+    bloodDry: '#7a0e16', // 마른 피 색(2~16초에 걸쳐 바뀜)
     speedLines: true,
     sound: true,
     volume: 0.8,

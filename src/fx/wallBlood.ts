@@ -1,21 +1,21 @@
 import * as THREE from 'three';
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
-import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, DRIP_TIME } from './bloodShape';
+import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, DRIP_TIME, DRY_END, bloodFlow } from './bloodShape';
 
 // 벽 핏자국: 벽 4면을 한 장의 '피 그림판'(렌더 타깃)에 그려 두고, 벽 셰이더가 조각의 제자리 좌표로 읽어 칠한다.
 // → 조각이 깨져 날아가도 피가 그 조각에 붙은 채 같이 날아가고, 조각 경계·면 밖으로는 절대 삐져나가지 않는다.
-// 그림판에는 색 대신 '경계까지 거리'를 담는다(R: 덩어리·가시·흘러내림, G: 둘레 작은 방울, B: 마른 정도).
+// 그림판에는 색 대신 '경계까지 거리'(R)와 마른 정도(G)를 담는다.
 // 벽 셰이더가 이 거리로 가장자리를 또렷하게 다시 그리니 그림판 해상도가 낮아도 흐릿하지 않다(글꼴 SDF와 같은 방식).
 // 큰 자국은 카툰식으로 주르륵 흘러내린다(끝이 동그란 줄기 1~3개).
 
-const MAX = 96;
+const MAX = 150;
 const LIFE = BLOOD_LIFE;
 export const WB_PPM = 80; // 그림판 해상도(1m당 텍셀)
 export const WB_RAMP = 0.03; // 거리를 담는 폭(m): 경계 앞뒤 1.5cm
 
 const vert = /* glsl */ `
-  attribute vec4 aA; // x: 태어난 시간, y: 씨앗, z: 쏠림(0~1), w: 쏠림 각도
+  attribute vec4 aA; // x: 태어난 시간, y: 씨앗, z: 속도(bloodFlow), w: 쏠림 각도
   attribute vec4 aB; // x: 반지름(m), y: 흘러내림 최대 길이(m), z: 이 벽 줄 아래 끝(m), w: 위 끝
   attribute vec2 aC; // 중심(그림판 좌표, m)
   varying vec2 vP; // 중심 기준 위치(m)
@@ -25,10 +25,10 @@ const vert = /* glsl */ `
   void main() {
     vA = aA;
     vB = aB;
-    // 사각형: 가로 ±1.3R, 위 1.3R, 아래 1.3R + 흘러내림
+    // 사각형: 가로·위 ±EXT·R, 아래 EXT·R + 흘러내림
     float R = aB.x;
-    vec2 lo = vec2(-1.3 * R, -1.3 * R - aB.y);
-    vec2 hi = vec2(1.3 * R, 1.3 * R);
+    vec2 lo = vec2(-${BLOOD_EXT.toFixed(2)} * R, -${BLOOD_EXT.toFixed(2)} * R - aB.y);
+    vec2 hi = vec2(${BLOOD_EXT.toFixed(2)} * R, ${BLOOD_EXT.toFixed(2)} * R);
     vP = mix(lo, hi, position.xy + 0.5);
     vec2 w = aC + vP;
     vY = w.y;
@@ -51,6 +51,7 @@ const frag = /* glsl */ `
     if (vY < vB.z || vY > vB.w) discard;
     bSEED = floor(vA.y + 0.5);
     bGrow = uGrow;
+    bMinW = 0.0045 / vB.x; // 그림판 한 칸보다 가늘면 끊겨 보인다
     float age = uTime - vA.x;
     float fade = 1.0 - clamp((age - ${LIFE.toFixed(1)}) / 0.6, 0.0, 1.0);
     float R = vB.x * max(fade, 0.001);
@@ -58,12 +59,9 @@ const frag = /* glsl */ `
     // 쏠림 방향(+x)으로 돌려 바닥과 같은 모양
     float ca = cos(vA.w), sa = sin(vA.w);
     vec2 pr = vec2(ca * p.x + sa * p.y, -sa * p.x + ca * p.y) / vB.x;
-    vec2 sh = bShape(pr, age, vA.z) * vB.x; // m
-
-    sh.x = bDrips(p, sh.x, vB.x, vB.y, age);
-    sh *= max(fade, 0.001);
-    float dry = smoothstep(2.0, 14.0, age);
-    gl_FragColor = vec4(clamp(0.5 - sh / ${WB_RAMP.toFixed(3)}, 0.0, 1.0), dry * step(min(sh.x, sh.y), 0.0), 1.0);
+    float d = bShape(pr, age, vA.z) * vB.x; // m
+    d = bDrips(p, d, vB.x, vB.y, age) * max(fade, 0.001);
+    gl_FragColor = vec4(clamp(0.5 - d / ${WB_RAMP.toFixed(3)}, 0.0, 1.0), bDryness(age) * step(d, 0.015), 0.0, 1.0);
   }
 `;
 
@@ -136,18 +134,17 @@ export class WallBlood {
 
   /**
    * 벽에 핏자국. wall = 벽 번호, u = 벽을 따라가는 좌표(가운데 0, m), y = 높이(m), size = 반지름 대략(m),
-   * du·dv = 벽면 위로 날아가던 속도(가로, 세로)
+   * du·dv = 벽면 위로 날아가던 속도(가로, 세로), into = 벽에 수직으로 부딪힌 속도
    */
-  add(wall: number, u: number, y: number, size: number, du: number, dv: number) {
+  add(wall: number, u: number, y: number, size: number, du: number, dv: number, into: number) {
     const i = this.next;
     this.next = (this.next + 1) % MAX;
     const R = size * 1.2 * tuning.fx.bloodSize;
     const hs = Math.hypot(du, dv);
     const ang = hs > 0.3 ? Math.atan2(dv, du) : rand(0, Math.PI * 2);
-    const bias = Math.min(1, hs / 5);
     // 큰 자국일수록 흘러내린다(작은 방울은 그대로)
     const drip = R > 0.09 ? rand(0.25, 0.75) * Math.min(1, (R - 0.09) / 0.12 + 0.4) : 0;
-    this.a.setXYZW(i, this.time, Math.floor(rand(0, 1000)), bias, ang);
+    this.a.setXYZW(i, this.time, Math.floor(rand(0, 1000)), bloodFlow(hs, into), ang);
     this.b.setXYZW(i, R, drip, wall * this.wallH, (wall + 1) * this.wallH);
     this.c.setXY(i, u + this.span / 2, wall * this.wallH + y);
     this.a.needsUpdate = this.b.needsUpdate = this.c.needsUpdate = true;
@@ -165,7 +162,7 @@ export class WallBlood {
     for (let i = 0; i < this.mesh.count; i++) {
       const age = this.time - this.list[i].born;
       if (age < 0.6 + DRIP_TIME || (age > LIFE - 0.1 && age < LIFE + 0.8)) anim = true;
-      else if (age < 14.5) drying = true;
+      else if (age < DRY_END + 0.5) drying = true;
     }
     this.dryT -= dt;
     if (drying && this.dryT <= 0) {
@@ -210,19 +207,15 @@ export class WallBlood {
 // 벽 셰이더에 끼우는 조각: 그림판을 읽어 피를 칠한다(vBlood.xy = 그림판 uv, vBlood.z = 방 안쪽 면이면 1)
 // 바닥 핏자국처럼 조명을 받지 않은 색으로 덮는다(벽 그늘의 차가운 빛을 받으면 검붉게 탁해졌음)
 export const WALL_BLOOD_FRAG = /* glsl */ `
-  float bRimA = 0.0, bInA = 0.0;
-  vec3 bFresh = uBloodColor;
+  float bInA = 0.0, bDryA = 0.0;
   if (vBlood.z > 0.5) {
-    vec4 bl = texture2D(uBloodTex, vBlood.xy);
+    vec2 bl = texture2D(uBloodTex, vBlood.xy).rg;
+    bDryA = bl.g;
     float bd = (0.5 - bl.r) * ${WB_RAMP.toFixed(3)};
-    float bdd = (0.5 - bl.g) * ${WB_RAMP.toFixed(3)};
     float bfw = max(fwidth(bd), 1e-4);
-    bRimA = 1.0 - smoothstep(-bfw, bfw, bd);
-    bInA = 1.0 - smoothstep(-bfw, bfw, min(bd + uBloodRim, bdd));
-    bFresh = mix(uBloodColor, uBloodDry, bl.b);
+    bInA = 1.0 - smoothstep(-bfw, bfw, bd);
   }
 `;
 export const WALL_BLOOD_OUT = /* glsl */ `
-  outgoingLight = mix(outgoingLight, uBloodRimColor, bRimA);
-  outgoingLight = mix(outgoingLight, bFresh, bInA);
+  outgoingLight = mix(outgoingLight, mix(uBloodColor, uBloodDry, bDryA), bInA);
 `;

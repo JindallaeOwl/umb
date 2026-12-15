@@ -1,139 +1,129 @@
 import * as THREE from 'three';
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
+import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, bloodColor, bloodDry, bloodFlow, DRY_END } from './bloodShape';
 
-// 바닥 핏자국: 그림 텍스처 대신 셰이더에서 모양을 계산한다(가까이서 봐도 가장자리가 또렷하다).
-// 가운데 덩어리 + 끝이 동그란 가시 여러 개 + 둘레 작은 방울. 반짝임은 없음(분홍 얼룩처럼 보여 뺌). 떨어진 순간 덩어리가 퍼지고 가시가 뻗고 방울이 튄다.
-// 떨어질 때 날아가던 방향(+x)으로 가시가 길게 쏠린다. 전부 인스턴스 하나(드로우콜 1)
+// 바닥 핏자국. 그림 텍스처 없이 셰이더에서 모양을 계산한다(가까이서 봐도 가장자리가 또렷하다).
+// - 튄 자국: 핏방울마다 하나, 전부 인스턴스 하나(드로우콜 1)
+// - 웅덩이: 자국마다 둥글게 번지는 '피의 양'을 작은 그림판에 더해 두고, 합이 문턱을 넘는 곳을 같은 색으로 칠한다(드로우콜 1).
+//   하나만 떨어지면 안 넘고, 같은 자리에 쌓이거나 이웃과 가까우면 이어져서 점점 큰 웅덩이가 된다.
+//   번지는 거리에 끝이 있어 끝없이 커지지는 않는다
+// 마른 정도도 그 그림판에서 양에 따라 섞어 읽는다 → 나이가 다른 자국이 겹쳐도 경계 없이 이어지고, 마른 웅덩이에 새 피가 떨어지면 그 자리가 다시 붉어진다
 
-const MAX = 160;
-const LIFE = 40; // 이만큼 지나면 오므라들어 사라진다(초)
+const MAX = 370;
+const FADE = 1.2; // 사라지는 데 걸리는 시간(초)
+const RETIRE = 32; // 자리가 모자라면 이만큼 앞의 오래된 자국부터 미리 서서히 지운다(뚝 꺼지지 않게)
+const POOL_PPM = 50; // 웅덩이 그림판 해상도(1m당)
+const SPREAD = 1.5; // 피가 웅덩이로 번지는 시간(초)
+
+const HEAD = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vP; // 자국 좌표(반지름 1 기준)
+  varying vec4 vSplat;
+`;
 
 const vert = /* glsl */ `
-  attribute vec4 aSplat; // x: 태어난 시간, y: 씨앗, z: 쏠림(0~1), w: 0
-  varying vec2 vUv;
+  attribute vec4 aSplat; // x: 태어난 시간, y: 씨앗, z: 속도(bloodFlow), w: 반지름(m)
+  varying vec2 vP;
   varying vec4 vSplat;
+  uniform float uHalf;
+  varying vec2 vPool; // 웅덩이 그림판 자리
   void main() {
-    vUv = position.xy * 2.0; // -1 ~ 1
+    vP = position.xy * ${(BLOOD_EXT * 2).toFixed(2)};
     vSplat = aSplat;
+    vec4 w = instanceMatrix * vec4(position, 1.0);
+    vPool = vec2(w.x, -w.z) / uHalf * 0.5 + 0.5;
+  #ifdef POOL
+    gl_Position = vec4(w.x / uHalf, -w.z / uHalf, 0.0, 1.0);
+  #else
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  #endif
   }
 `;
 
-const frag = /* glsl */ `
-  uniform float uTime;
+const splatFrag = /* glsl */ `
+  ${HEAD}
   uniform float uGrow;
   uniform vec3 uColor;
-  uniform vec3 uRim;
   uniform vec3 uDry;
-  uniform float uRimW;
-  varying vec2 vUv;
-  varying vec4 vSplat;
-
-  float SEED;
-  // 씨앗은 정수로 반올림해서 쓴다: 보간된 값은 화면 점마다 아주 미세하게 달라서 그대로 쓰면 모양이 지지직 흔들린다
-  float h(float n) { return fract(sin(n * 12.9898 + SEED * 78.233) * 43758.5453); }
-  float smin(float a, float b, float k) {
-    float r = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-    return mix(b, a, r) - k * r * (1.0 - r);
-  }
-  float taper(vec2 p, vec2 d, float len, float ra, float rb) {
-    float t = clamp(dot(p, d) / max(len, 1e-4), 0.0, 1.0);
-    return length(p - d * len * t) - mix(ra, rb, t);
-  }
-  float easeOutBack(float x) { float c = 1.6; x -= 1.0; return 1.0 + (c + 1.0) * x * x * x + c * x * x; }
-  float easeOut(float x) { x = clamp(x, 0.0, 1.0); return 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x); }
-
-  // 자국 모양(거리, 안쪽이 음수). 종류는 씨앗마다: 동그란 웅덩이 / 튄 자국 / 날아가던 쪽으로 길게 끌린 자국
-  // x: 덩어리·가시(테두리 있음), y: 둘레 작은 방울(테두리 없이 채움. 작아서 테두리를 두르면 검붉은 점만 남는다)
-  vec2 shape(vec2 p, float age, float bias) {
-    float g = clamp(age / uGrow, 0.0, 1.0);
-    float body = easeOutBack(g) * (1.0 + 0.15 * easeOut(age / 2.0)); // 퍼진 뒤에도 천천히 조금 더 번진다
-    float spikeG = easeOut((age - uGrow * 0.1) / (uGrow * 0.9));
-    float kind = h(0.5);
-    float spiky = kind < 0.35 ? 0.15 : kind < 0.75 ? 0.75 : 0.45; // 가시 많은 정도
-    float drag = kind >= 0.75 ? 1.0 : 0.35; // 끌린 정도
-
-    // 가운데 덩어리: 날아가던 쪽(+x)으로 늘어난 물방울 모양, 둘레는 출렁
-    vec2 q = p;
-    float st = 1.0 + bias * drag * 0.9;
-    q.x = (q.x - 0.12 * bias * drag) / st;
-    q.y *= 1.0 + bias * drag * 0.15;
-    float a = atan(q.y, q.x);
-    float r0 = (0.3 + 0.08 * h(1.5)) * body * (1.0 + 0.1 * sin(3.0 * a + h(1.0) * 6.28) + 0.06 * sin(5.0 * a + h(2.0) * 6.28) + 0.03 * sin(9.0 * a + h(2.5) * 6.28));
-    float d = length(q) - r0;
-    // 옆에 붙은 작은 혹(웅덩이가 한 덩어리가 아니게)
-    for (int i = 0; i < 3; i++) {
-      float fi = float(i);
-      float an = h(fi + 200.0) * 6.2832;
-      vec2 c = vec2(cos(an), sin(an)) * r0 * (0.75 + 0.3 * h(fi + 210.0));
-      d = smin(d, length(q - c) - r0 * (0.35 + 0.25 * h(fi + 220.0)), 0.08);
-    }
-
-    // 가시: 날아가던 쪽으로 길게. 끝은 동그란 방울, 굵기·길이 제각각
-    for (int i = 0; i < 8; i++) {
-      float fi = float(i);
-      if (h(fi + 7.0) > spiky) continue;
-      float an = (fi + h(fi + 3.0) * 0.9) / 8.0 * 6.2832;
-      vec2 dir = vec2(cos(an), sin(an));
-      float fwd = max(dir.x, 0.0), back = max(-dir.x, 0.0);
-      float len = (0.28 + 0.45 * h(fi + 20.0)) * (1.0 + bias * fwd * 0.8 - bias * back * 0.5) * spikeG;
-      float w = (0.045 + 0.055 * h(fi + 40.0)) * body;
-      float sd = taper(p, dir, len, w * 1.2, w * 0.4);
-      float bulb = length(p - dir * len) - w * (0.9 + 0.6 * h(fi + 60.0)) * spikeG;
-      d = smin(d, smin(sd, bulb, 0.03), 0.09);
-    }
-    // 둘레로 튄 방울: 가시가 다 뻗을 즈음 툭. 날아가던 쪽에 더 많이
-    float dd = 1e3;
-    float dg = easeOutBack(clamp((age - uGrow * 0.5) / (uGrow * 0.6), 0.0, 1.0));
-    for (int i = 0; i < 8; i++) {
-      float fi = float(i);
-      if (h(fi + 90.0) > 0.35 + spiky * 0.6) continue;
-      float an = (h(fi + 80.0) - 0.5) * 6.2832 * (1.0 - 0.5 * bias);
-      vec2 dir = vec2(cos(an), sin(an));
-      float dist = (0.55 + 0.38 * h(fi + 100.0)) * (1.0 + bias * max(dir.x, 0.0) * 0.4);
-      float rr = (0.02 + 0.045 * h(fi + 120.0)) * dg;
-      dd = min(dd, length(p - dir * dist) - rr);
-    }
-    return vec2(d, dd);
-  }
-
+  uniform sampler2D uTex;
+  varying vec2 vPool;
+  ${BLOOD_SHAPE_GLSL}
   void main() {
-    SEED = floor(vSplat.y + 0.5);
+    // 씨앗은 정수로 반올림: 보간된 값은 화면 점마다 미세하게 달라 모양이 지지직 흔들린다
+    bSEED = floor(vSplat.y + 0.5);
+    bGrow = uGrow;
+    bMinW = 0.0015 / vSplat.w;
     float age = uTime - vSplat.x;
-    float fade = 1.0 - clamp((age - ${LIFE.toFixed(1)}) / 0.6, 0.0, 1.0);
-    vec2 p = vUv / max(fade, 0.001);
-    vec2 sh = shape(p, age, vSplat.z);
-    float d = sh.x;
-
-    // 가장자리 매끈하게 하는 폭. 비스듬히 멀리서 보면 폭이 사각형 전체만큼 커져 빈 곳까지 옅게 칠해진다(종이 조각처럼 보임) → 상한
+    float fade = 1.0 - clamp((age - ${BLOOD_LIFE.toFixed(1)}) / ${FADE.toFixed(1)}, 0.0, 1.0);
+    if (fade <= 0.0) discard;
+    // 이미 웅덩이가 덮은 곳은 모양을 계산할 필요가 없다(수백 개가 한곳에 겹쳐도 느려지지 않게)
+    vec2 pool = texture2D(uTex, vPool).rg;
+    if (pool.r > 0.63) discard;
+    float d = bShape(vP / fade, age, vSplat.z);
+    // 비스듬히 멀리서 보면 폭이 커져 빈 곳까지 옅게 칠해진다(종이 조각처럼 보임) → 상한
     float fw = min(fwidth(d), 0.04);
-  #ifdef RIM_PASS
-    // 1차: 모든 자국의 진한 테두리(모양 전체)를 먼저 깐다
     float alpha = 1.0 - smoothstep(-fw, fw, d);
     if (alpha <= 0.0) discard;
-    gl_FragColor = vec4(uRim, alpha);
-  #else
-    // 2차: 안쪽 색을 그 위에 덮는다. 겹친 자리에선 다른 자국의 안쪽이 테두리를 덮어 한 웅덩이로 이어진다
-    float din = min(d + uRimW, sh.y);
-    fw = max(fw, min(fwidth(sh.y), 0.04));
-    float alpha = 1.0 - smoothstep(-fw, fw, din);
+    float dry = mix(bDryness(age), clamp(pool.g / max(pool.r, 1e-3), 0.0, 1.0), smoothstep(0.0, 0.1, pool.r));
+    gl_FragColor = vec4(mix(uColor, uDry, dry), alpha);
+  }
+`;
+
+// 자국 하나가 주변에 더하는 피의 양. 가운데가 가장 많고 반지름 1.15에서 0. r: 양, g: 양 × 마른 정도
+const amountFrag = /* glsl */ `
+  ${HEAD}
+  uniform float uPool;
+  ${BLOOD_SHAPE_GLSL}
+  void main() {
+    bSEED = floor(vSplat.y + 0.5);
+    float age = uTime - vSplat.x;
+    float k = bEaseOut(age / ${SPREAD.toFixed(1)}) * (1.0 - smoothstep(${BLOOD_LIFE.toFixed(1)}, ${(BLOOD_LIFE + FADE).toFixed(1)}, age));
+    float n = bNoise(vP * 2.6 + 20.0) * 0.5 + bNoise(vP * 7.0 + 40.0) * 0.5 - 0.5;
+    float r = length(vP) * (1.0 + 0.9 * n) / 1.15;
+    float m = max(1.0 - r * r, 0.0);
+    float a = m * m * k * uPool;
+    gl_FragColor = vec4(a, a * bDryness(age), 0.0, 1.0);
+  }
+`;
+
+const poolVert = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+const poolFrag = /* glsl */ `
+  uniform sampler2D uTex;
+  uniform vec3 uColor;
+  uniform vec3 uDry;
+  varying vec2 vUv;
+  void main() {
+    vec2 pool = texture2D(uTex, vUv).rg;
+    float a = pool.r;
+    float fw = clamp(fwidth(a), 0.004, 0.12);
+    float alpha = smoothstep(0.5 - fw, 0.5 + fw, a);
     if (alpha <= 0.0) discard;
-    // 젖은 피 → 몇 초에 걸쳐 조금 검붉게 마른다
-    vec3 col = mix(uColor, uDry, smoothstep(2.0, 14.0, age));
-    gl_FragColor = vec4(col, alpha);
-  #endif
+    gl_FragColor = vec4(mix(uColor, uDry, pool.g / a), alpha);
   }
 `;
 
 export class BloodSplats {
   private mesh: THREE.InstancedMesh;
+  private pool: THREE.Mesh;
   private attr: THREE.InstancedBufferAttribute;
-  private mat: THREE.ShaderMaterial;
-  private rimMat: THREE.ShaderMaterial;
-  private fill: THREE.InstancedMesh;
+  private uniforms;
+  private rt: THREE.WebGLRenderTarget;
+  private poolScene = new THREE.Scene();
+  private cam = new THREE.Camera();
+  private born = new Float32Array(MAX).fill(-1e6);
   private next = 0;
   private time = 0;
+  private dirty = true;
+  private dryT = 0;
+  private compiled = false;
+  private cc = new THREE.Color();
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private p = new THREE.Vector3();
@@ -141,86 +131,163 @@ export class BloodSplats {
   private up = new THREE.Vector3(0, 1, 0);
   private qFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 
-  constructor(scene: THREE.Scene) {
+  /** half = 웅덩이가 생기는 바닥의 반 길이(m, 방 크기) */
+  constructor(scene: THREE.Scene, half: number) {
     const geo = new THREE.PlaneGeometry(1, 1);
     this.attr = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
     this.attr.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aSplat', this.attr);
-    // 두 재질이 같은 값을 쓴다(테두리 먼저, 안쪽 나중)
-    const uniforms = {
+    const px = Math.ceil(half * 2 * POOL_PPM);
+    this.rt = new THREE.WebGLRenderTarget(px, px, {
+      format: THREE.RGFormat,
+      type: THREE.HalfFloatType, // 많이 쌓이면 1을 넘는다
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+      generateMipmaps: false,
+    });
+    this.rt.texture.colorSpace = THREE.NoColorSpace;
+    this.uniforms = {
       uTime: { value: 0 },
-      uGrow: { value: 0.16 },
-      uColor: { value: new THREE.Color(0xc41f2a) },
-      uRim: { value: new THREE.Color(0x7e0d15) },
-      uDry: { value: new THREE.Color(0xa01a22) },
-      uRimW: { value: 0.03 },
+      uGrow: { value: 0.22 },
+      uPool: { value: 0.35 },
+      uHalf: { value: half },
+      uColor: bloodColor,
+      uDry: bloodDry,
+      uTex: { value: this.rt.texture },
     };
-    const make = (rim: boolean) =>
-      new THREE.ShaderMaterial({
-        uniforms,
-        defines: rim ? { RIM_PASS: '' } : {},
-        vertexShader: vert,
-        fragmentShader: frag,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
-      });
-    this.rimMat = make(true);
-    this.mat = make(false);
-    this.mesh = new THREE.InstancedMesh(geo, this.rimMat, MAX);
+    const onFloor = {
+      uniforms: this.uniforms,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    };
+    this.mesh = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({ ...onFloor, vertexShader: vert, fragmentShader: splatFrag }), MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 1;
-    this.fill = new THREE.InstancedMesh(geo, this.mat, MAX);
-    this.fill.instanceMatrix = this.mesh.instanceMatrix; // 행렬 버퍼를 같이 쓴다
-    this.fill.frustumCulled = false;
-    this.fill.renderOrder = 2;
-    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-    for (let i = 0; i < MAX; i++) {
-      this.mesh.setMatrixAt(i, zero);
-      this.attr.setXYZW(i, -1e6, 0, 0, 0);
-    }
-    scene.add(this.mesh, this.fill);
+    this.mesh.renderOrder = 2;
+    this.pool = new THREE.Mesh(
+      new THREE.PlaneGeometry(half * 2, half * 2).rotateX(-Math.PI / 2).translate(0, 0.0065, 0),
+      new THREE.ShaderMaterial({ ...onFloor, vertexShader: poolVert, fragmentShader: poolFrag }),
+    );
+    this.pool.renderOrder = 1;
+    scene.add(this.pool, this.mesh);
+
+    const amount = new THREE.InstancedMesh(
+      geo,
+      new THREE.ShaderMaterial({
+        uniforms: this.uniforms,
+        defines: { POOL: '' },
+        vertexShader: vert,
+        fragmentShader: amountFrag,
+        side: THREE.DoubleSide,
+        depthTest: false,
+        depthWrite: false,
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneFactor,
+      }),
+      MAX,
+    );
+    amount.instanceMatrix = this.mesh.instanceMatrix; // 자리 버퍼를 같이 쓴다
+    amount.frustumCulled = false;
+    this.poolScene.add(amount);
+    this.clear();
   }
 
   /**
-   * 바닥에 핏자국. size = 다 퍼졌을 때 반지름 대략(m), vel = 떨어지던 속도(수평 방향으로 가시가 쏠린다)
+   * 바닥에 핏자국. size = 다 퍼졌을 때 반지름 대략(m), vel = 떨어지던 속도(수평 방향으로 줄기가 쏠린다)
    */
   splat(point: THREE.Vector3, size: number, vel?: THREE.Vector3) {
     const i = this.next;
     this.next = (this.next + 1) % MAX;
+    const old = (i + RETIRE) % MAX;
+    if (this.time - this.born[old] < BLOOD_LIFE) this.setBorn(old, this.time - BLOOD_LIFE);
     let yaw = rand(0, Math.PI * 2);
-    let bias = 0;
+    let flow = 0;
     if (vel) {
       const hs = Math.hypot(vel.x, vel.z);
-      if (hs > 0.3) {
-        yaw = Math.atan2(-vel.z, vel.x);
-        bias = Math.min(1, hs / 5);
-      }
+      if (hs > 0.3) yaw = Math.atan2(-vel.z, vel.x);
+      flow = bloodFlow(hs, vel.y);
     }
+    // 높이는 바닥 무늬 판(arena.ts, 5mm)보다 위여야 한다. 아래면 내려다볼 때 무늬 판에 가려 잘린다
     // 바닥에 눕히고(+x가 날아가던 방향), 겹친 자국끼리 깊이가 다투지 않게 살짝씩 높이를 다르게
     this.q.setFromAxisAngle(this.up, yaw).multiply(this.qFlat);
-    this.p.set(point.x, 0.004 + (i % 8) * 0.0004, point.z);
-    const R = size * 2.4 * tuning.fx.bloodSize; // 사각형 한 변 = 가시·방울까지 들어가는 크기
-    this.s.set(R, R, 1);
+    this.p.set(point.x, 0.007 + (i % 8) * 0.0004, point.z);
+    const R = size * 1.2 * tuning.fx.bloodSize;
+    this.s.set(R * 2 * BLOOD_EXT, R * 2 * BLOOD_EXT, 1);
     this.m.compose(this.p, this.q, this.s);
     this.mesh.setMatrixAt(i, this.m);
     this.mesh.instanceMatrix.needsUpdate = true;
-    this.attr.setXYZW(i, this.time, Math.floor(rand(0, 1000)), bias, 0);
-    this.attr.needsUpdate = true;
+    this.attr.setXYZW(i, 0, Math.floor(rand(0, 1000)), flow, R);
+    this.setBorn(i, this.time);
   }
 
-  update(dt: number) {
+  private setBorn(i: number, t: number) {
+    this.born[i] = t;
+    this.attr.setX(i, t);
+    this.attr.needsUpdate = true;
+    this.dirty = true;
+  }
+
+  update(dt: number, renderer: THREE.WebGLRenderer) {
     this.time += dt;
-    this.mat.uniforms.uTime.value = this.time;
-    this.mat.uniforms.uGrow.value = tuning.fx.bloodGrow;
-    this.mat.uniforms.uRimW.value = tuning.fx.bloodRim;
+    this.uniforms.uTime.value = this.time;
+    this.uniforms.uGrow.value = tuning.fx.bloodGrow;
+    if (this.uniforms.uPool.value !== tuning.fx.bloodPool) {
+      this.uniforms.uPool.value = tuning.fx.bloodPool;
+      this.dirty = true;
+    }
+    let live = false;
+    let drying = false;
+    let anim = this.dirty;
+    for (let i = 0; i < MAX; i++) {
+      const age = this.time - this.born[i];
+      if (age > BLOOD_LIFE + FADE + 0.2) continue;
+      live = true;
+      if (age < SPREAD + 0.1 || age > BLOOD_LIFE - 0.1) anim = true; // 번지는 중·사라지는 중에만 매 프레임 다시 그린다
+      else if (age < DRY_END + 0.5) drying = true;
+    }
+    this.dryT -= dt;
+    if (drying && this.dryT <= 0) {
+      this.dryT = 0.3; // 마르는 동안은 띄엄띄엄
+      anim = true;
+    }
+    this.mesh.visible = this.pool.visible = live;
+    if (!this.compiled) {
+      // 첫 자국 때 셰이더 컴파일로 멈칫하지 않게 미리
+      this.compiled = true;
+      renderer.setRenderTarget(this.rt);
+      renderer.compile(this.poolScene, this.cam);
+      renderer.setRenderTarget(null);
+    }
+    if (!anim) return;
+    this.dirty = false;
+    const prev = renderer.getRenderTarget();
+    const ac = renderer.autoClear;
+    renderer.getClearColor(this.cc);
+    const ca = renderer.getClearAlpha();
+    renderer.setRenderTarget(this.rt);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, false, false);
+    renderer.autoClear = false;
+    renderer.render(this.poolScene, this.cam);
+    renderer.autoClear = ac;
+    renderer.setClearColor(this.cc, ca);
+    renderer.setRenderTarget(prev);
   }
 
   clear() {
-    for (let i = 0; i < MAX; i++) this.attr.setXYZW(i, -1e6, 0, 0, 0);
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < MAX; i++) {
+      this.mesh.setMatrixAt(i, zero);
+      this.attr.setXYZW(i, -1e6, 0, 0, 1);
+    }
+    this.born.fill(-1e6);
+    this.mesh.instanceMatrix.needsUpdate = true;
     this.attr.needsUpdate = true;
+    this.dirty = true;
   }
 }

@@ -18,6 +18,7 @@ import { CameraFX } from './fx/shake';
 import { Particles } from './fx/particles';
 import { BloodSplats } from './fx/bloodSplats';
 import { WallBlood } from './fx/wallBlood';
+import { bloodColor, bloodDry } from './fx/bloodShape';
 import { SmokeFx } from './fx/smokefx';
 import { Decals } from './fx/decals';
 import { Sfx } from './fx/audio';
@@ -103,7 +104,7 @@ export class Game {
     this.player.onDash = () => this.sfx.dash();
     this.hands = new Hands(this.gfx.handScene);
     this.decals = new Decals(scene);
-    this.blood = new BloodSplats(scene);
+    this.blood = new BloodSplats(scene, ARENA_HALF);
     // 핏방울이 바닥에 떨어지면 하나하나 자국으로 퍼진다(큰 방울일수록 크게)
     this.wallBlood = new WallBlood(ARENA_HALF * 2, WALL_H);
     this.walls.bloodU.uBloodTex.value = this.wallBlood.rt.texture;
@@ -272,7 +273,7 @@ export class Game {
     const paint = tuning.fx.decals;
     if (owner.kind === 'wall') {
       const b = this.walls.bloodHit(owner.id, at, n, v);
-      if (b && paint) this.wallBlood.add(b.wall, b.u, b.y, R, b.du, b.dv);
+      if (b && paint) this.wallBlood.add(b.wall, b.u, b.y, R, b.du, b.dv, v.dot(n));
       return true;
     }
     // 기둥(움직이지 않으니 월드 좌표 그대로). 바닥 등 다른 고정물은 그냥 지나가 바닥 핏자국이 된다
@@ -575,7 +576,9 @@ export class Game {
     this.props.render(f.alpha, f.simDt);
     this.walls.render(f.alpha, f.simDt);
     this.smokeFx.update(f.simDt);
-    this.blood.update(f.simDt);
+    bloodColor.value.set(tuning.fx.bloodColor);
+    bloodDry.value.set(tuning.fx.bloodDry);
+    this.blood.update(f.simDt, this.gfx.renderer);
     this.wallBlood.update(f.simDt, this.gfx.renderer);
     updateSurfaceBlood(f.simDt);
     this.particles.update(f.simDt);

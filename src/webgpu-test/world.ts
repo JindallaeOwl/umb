@@ -224,7 +224,7 @@ export class TestWorld {
     const R = 0.07 + 0.11 * size;
     if (o.kind === 'wall') {
       const b = this.walls.bloodHit(o.id, at, n, v);
-      if (b) this.wallBlood.add(b.wall, b.u, b.y, R, b.du, b.dv);
+      if (b) this.wallBlood.add(b.wall, b.u, b.y, R, b.du, b.dv, v.dot(n));
     } else if (o.kind === 'static' && o.pillar) pillarBlood.add(at, n, V(0, -1, 0), v, R);
     else if (o.kind === 'prop') this.props.get(o.id).addBlood(-1, at, n, v, R);
     else if (o.kind === 'debris' && o.prop !== undefined) this.props.get(o.prop).addBlood(o.piece, at, n, v, R);
