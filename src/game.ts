@@ -10,6 +10,7 @@ import { Walls, WALL_COLOR, BAND_COLOR, WALL_T, WALL_H } from './world/walls';
 import { Props, type Prop } from './world/props';
 import { Field } from './world/field';
 import { Dummy, DUMMY_TYPES, type BodyHit } from './enemy/dummy';
+import { Brawl } from './enemy/brawl';
 import { Player } from './player/controller';
 import { Hands } from './player/hands';
 import { JuiceCan } from './player/juice';
@@ -52,7 +53,9 @@ export class Game {
   private slap!: SlapSystem;
   private superPunch!: SuperPunch;
   private juice!: JuiceCan;
-  private dummies: Dummy[] = [];
+  private dummies: Dummy[] = []; // 연습 인형 3개 + 싸우는 고블린
+  private practice: Dummy[] = [];
+  private brawl!: Brawl;
   private props!: Props;
   private walls!: Walls;
   private field!: Field;
@@ -79,7 +82,7 @@ export class Game {
   private lastFov = 0;
   private lastPop = -1;
   private lastLand = -1;
-  private wallHitAt = [-9, -9, -9]; // 허수아비마다 마지막 벽꿍 시각(한 번에 여러 조각에 닿아도 한 번만)
+  private wallHitAt: number[] = []; // 허수아비마다 마지막 벽꿍 시각(한 번에 여러 조각에 닿아도 한 번만)
 
   constructor(container: HTMLElement) {
     this.gfx = new Graphics(container);
@@ -98,7 +101,7 @@ export class Game {
     this.clouds = new Clouds(scene);
     this.walls = new Walls(this.phys, scene, ARENA_HALF);
     this.props = new Props(this.phys, scene);
-    this.dummies = [
+    this.practice = [
       new Dummy(0, DUMMY_TYPES.human, this.phys, scene, new THREE.Vector3(-3, 0, 0)),
       new Dummy(1, DUMMY_TYPES.orc, this.phys, scene, new THREE.Vector3(0, 0, -2)),
       new Dummy(2, DUMMY_TYPES.goblin, this.phys, scene, new THREE.Vector3(3, 0, 0)),
@@ -159,6 +162,26 @@ export class Game {
       if (s > 0.3) this.particles.burst('rubble', _pt, _n, 2 + Math.floor(s * 3), [1.5, 4], 0.9, [0.6, 1.1], [0.4, 0.8]);
       this.particles.burst('grit', _pt, _n, 3 + Math.floor(s * 8), [1.5, 4.5], 1, [1.8, 3], [0.6, 1.3]);
     };
+    this.brawl = new Brawl(
+      {
+        phys: this.phys,
+        scene,
+        player: this.player,
+        hands: this.hands,
+        cam: this.cam,
+        post: this.gfx.post,
+        particles: this.particles,
+        sfx: this.sfx,
+        half: ARENA_HALF,
+        onDown: () => {
+          this.slap.abort();
+          this.juice.reset();
+        },
+        resetRoom: () => this.resetRoom(),
+      },
+      this.practice.length,
+    );
+    this.dummies = [...this.practice, ...this.brawl.goblins];
     for (const d of this.dummies) {
       // 일어나기: 튀어 오를 때 '뿅' + 바닥 먼지, 착지할 때 작은 '퍽' + 연기 고리
       d.onGetUp = (pos, land) => {
@@ -212,7 +235,7 @@ export class Game {
       },
       superReady: () => this.superPunch.charged,
       // 조준점 쪽으로: 화면 가운데 시선이 먼 곳(120m)에 닿는 자리를 향해 인형 자리에서 날린다
-      busy: () => this.juice.busy,
+      busy: () => this.juice.busy || this.player.down,
       onSuper: (dm, p, dir) => {
         const aim = this.gfx.camera.position.clone().addScaledVector(dir, 120);
         this.superPunch.strike(dm, p, aim.sub(dm.center).normalize());
@@ -225,15 +248,16 @@ export class Game {
       sfx: this.sfx,
       cam: this.cam,
       player: this.player,
-      canStart: () => !this.superPunch.charged && this.slap.idle,
+      canStart: () => !this.superPunch.charged && this.slap.idle && !this.player.down,
       onDrunk: () => this.superPunch.drink(),
     });
 
-    const panel = createPanel(this.stats, () => this.reset(), () => this.superPunch.drink());
+    const panel = createPanel(this.stats, () => this.reset(), () => this.superPunch.drink(), () => this.toggleFight());
     this.input.onLock.push(() => this.sfx.resume());
     this.input.onKey.push((code) => {
       if (code === 'Backquote') panel.toggle();
       if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(테스트용: 캔 없이 바로)
+      if (import.meta.env.DEV && code === 'KeyG') this.toggleFight(); // 연습장 ↔ 고블린 싸움
       if (import.meta.env.DEV && code === 'KeyT') tuning.fx.timeScale = tuning.fx.timeScale < 1 ? 1 : 0.2; // 느리게 보기
     });
 
@@ -241,6 +265,7 @@ export class Game {
     // 개발 모드에서만 자동 테스트용으로 노출
     if (import.meta.env.DEV) Object.assign(window, { __game: this, __tuning: tuning });
     await this.gfx.warmup();
+    this.brawl.stop(); // 시작은 연습장. 고블린은 예열까지 보이게 뒀다가 치운다
     this.loop.start();
   }
 
@@ -301,13 +326,27 @@ export class Game {
     }
     return false;
   }
+  /** 연습장(가만히 선 인형) ↔ 고블린 싸움 */
+  private toggleFight() {
+    if (this.brawl.on) this.brawl.stop();
+    else this.brawl.on = true;
+    this.reset();
+  }
+
   private reset() {
+    this.resetRoom();
+    if (this.brawl.on) this.brawl.start();
+    else for (const d of this.brawl.goblins) d.park();
+  }
+
+  // 방·플레이어·연습 인형을 처음으로
+  private resetRoom() {
     this.slap.reset();
     this.juice.reset();
     this.player.reset();
     this.props.reset();
     this.walls.reset();
-    for (const d of this.dummies) d.reset();
+    for (const d of this.practice) this.brawl.on ? d.park() : d.reset();
     this.superPunch.reset();
     this.particles.clear();
     this.smokeFx.clear();
@@ -342,6 +381,7 @@ export class Game {
       this.superPunch.trail(d);
       if (this.superPunch.done(d)) this.superPunch.vanish(d);
     }
+    this.brawl.step(dt);
     this.props.step(dt);
     this.walls.step(dt);
     this.rubbleBonk();
@@ -354,7 +394,7 @@ export class Game {
       const v = c.body.linvel();
       if (v.y > -3) continue;
       for (const d of this.dummies) {
-        if (d.state !== 'idle' && d.state !== 'stunned') continue;
+        if (!d.standing) continue;
         const ctr = d.center;
         const dx = c.currP.x - ctr.x;
         const dz = c.currP.z - ctr.z;
@@ -367,6 +407,7 @@ export class Game {
         _n.normalize();
         d.react(s, _n.clone().negate());
         d.addStun(d.type.stunMax);
+        d.hurt(tuning.goblin.dmgRubble, _n.clone().negate());
         c.body.setLinvel({ x: v.x * 0.3 + _n.x * 2.5, y: -v.y * 0.35, z: v.z * 0.3 + _n.z * 2.5 }, true);
         d.headWorld(_pt);
         this.sfx.thud(0.15 + s * 0.3, _pt);
@@ -383,8 +424,21 @@ export class Game {
     if (!o1 || !o2) return;
     if (o1.kind === 'dummy' && this.dummies[o1.id].flying) this.onFlightHit(this.dummies[o1.id], o2, h2);
     else if (o2.kind === 'dummy' && this.dummies[o2.id].flying) this.onFlightHit(this.dummies[o2.id], o1, h1);
+    else if (o1.kind === 'dummy' && o2.kind === 'prop' && this.dummies[o1.id].brain?.leaping) this.plow(this.dummies[o1.id], this.props.get(o2.id));
+    else if (o2.kind === 'dummy' && o1.kind === 'prop' && this.dummies[o2.id].brain?.leaping) this.plow(this.dummies[o2.id], this.props.get(o1.id));
     else if (o1.kind === 'prop' && this.props.get(o1.id).thrown) this.onThrownPropHit(this.props.get(o1.id), o2);
     else if (o2.kind === 'prop' && this.props.get(o2.id).thrown) this.onThrownPropHit(this.props.get(o2.id), o1);
+  }
+
+  // 박치기로 날아들던 고블린이 상자·의자에 머리를 박음: 부수고 그대로 지나간다
+  private plow(d: Dummy, prop: Prop) {
+    if (prop.broken || prop.held) return;
+    const v = d.velocity;
+    const at = prop.center(new THREE.Vector3());
+    const dir = at.clone().sub(d.center).setY(0).normalize();
+    prop.shatter(dir.clone().multiplyScalar(8).add(v.multiplyScalar(0.3)));
+    this.impact.hit({ strength: 0.3, point: at, dir, kind: 'break', quick: true });
+    d.brain!.plow();
   }
 
   // 던진 상자·의자가 무언가에 부딪힘: 부서지고, 서 있는 허수아비는 날려 보낸다
@@ -400,6 +454,7 @@ export class Game {
       const o = this.dummies[other.id];
       if (o.standing) {
         o.react(s, dir);
+        o.hurt(tuning.goblin.dmgHit);
         o.launch(v.clone().multiplyScalar(0.7 / o.type.launchMul));
         this.impact.hit({ strength: s, point: at, dir, kind: 'chain' });
       }
@@ -430,6 +485,8 @@ export class Game {
       const o = this.dummies[other.id];
       if (!o.standing || speed < 5) return;
       o.react(clamp(speed / 30, 0, 1), dir);
+      o.hurt(tuning.goblin.dmgHit);
+      d.hurt(tuning.goblin.dmgHit / 2);
       o.launch(v.clone().multiplyScalar((d.superFly ? 0.4 : c.chainTransfer) / o.type.launchMul));
       d.setFlightVelocity(v.multiplyScalar(d.superFly ? 1 : c.chainKeep));
       _pt.copy(d.center).add(o.center).multiplyScalar(0.5);
@@ -458,7 +515,7 @@ export class Game {
       if (into < c.wallSpeed) return;
       // 벽은 조각이 촘촘해서 한 번에 여러 조각에 닿는다 → 처음 것만
       if (other.kind === 'wall') {
-        if (this.now - this.wallHitAt[d.id] < 0.1) return;
+        if (this.now - (this.wallHitAt[d.id] ?? -9) < 0.1) return;
         this.wallHitAt[d.id] = this.now;
       }
       const s = d.superFly && other.kind === 'wall' ? 1 : clamp(into / 32, 0, 1); // 필살 한 방은 벽을 무조건 뚫는다
@@ -466,6 +523,8 @@ export class Game {
       _pt.copy(d.center).addScaledVector(_n, -d.reach(_n)); // 누워 날아가면(총알) 머리 끝이 닿은 자리
       if (isFloor) _pt.y = 0;
       const W = tuning.walls;
+      const GB = tuning.goblin;
+      if (!isFloor) d.hurt(s >= W.breakFrom ? GB.dmgBreak : s >= W.chipFrom ? GB.dmgChip : GB.dmgWall);
 
       if (other.kind === 'wall') {
         // 3단계: 세면 뚫고 나간다
@@ -538,13 +597,17 @@ export class Game {
   private render(f: FrameInfo) {
     this.loop.timeScale = tuning.fx.timeScale; // 다음 프레임부터
     const mouse = this.input.takeMouse();
-    if (this.input.locked) this.player.look(mouse.x, mouse.y);
+    if (this.input.locked && !this.player.down) this.player.look(mouse.x, mouse.y);
+    this.brawl.update(f.realDt);
     this.lastMouse = mouse;
 
     this.cam.update(f.realDt);
     const camera = this.gfx.camera;
     this.player.eye(camera.position, f.alpha).add(this.cam.offset);
-    camera.rotation.set(this.player.pitch + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z, 'YXZ');
+    const fall = this.cam.fall; // 쓰러짐: 눈높이가 바닥 가까이 내려가며 옆으로 눕는다
+    camera.position.y -= Math.abs(fall) * 1.3;
+    this.gfx.handScene.position.y = -Math.abs(fall) * 0.9; // 손은 화면 밖으로 떨어진다
+    camera.rotation.set(this.player.pitch * (1 - Math.abs(fall)) + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z + fall * 1.35, 'YXZ');
     camera.updateMatrixWorld();
     // 태양은 날아가는 인형(카메라에서 가장 먼 것)을 눈으로 쫓고, 없으면 플레이어를 본다
     // 세게(18m/s 넘게, 날리는 속도 9~36) 날아가는 인형이 있으면 놀란다

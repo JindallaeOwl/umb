@@ -31,6 +31,8 @@ export const GROUPS = {
   ragdoll: groups(G.RAGDOLL, SOLID | G.PROP | G.DEBRIS | G.DUMMY | G.RAGDOLL),
   prop: groups(G.PROP, SOLID | G.PLAYER | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS),
   propHeld: groups(G.PROP, SOLID | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS), // 손에 든 사물은 플레이어 몸에 걸리지 않게
+  obstacles: groups(0xffff, SOLID | G.PROP), // 걸어오는 적이 비켜 갈 것(질의용)
+  spawn: groups(0xffff, SOLID | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS), // 적이 나타날 빈자리 찾기(질의용)
   wallsOnly: groups(0xffff, SOLID), // 벽·고정물만 찾는 질의용
   occupy: groups(0xffff, G.PLAYER | G.DUMMY | G.RAGDOLL | G.PROP), // 자리가 비었는지 보는 질의용
   debris: groups(G.DEBRIS, SOLID | G.PROP | G.RAGDOLL | G.DEBRIS),

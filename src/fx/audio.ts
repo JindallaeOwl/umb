@@ -619,6 +619,34 @@ export class Sfx {
     this.sample('whoosh', 0.45, 0.7, { rateTo: 1.05, dest: this.dashOut });
   }
 
+  /** 고블린이 칼을 내지르거나 몸을 날릴 때: 그 자리에서 나는 짧은 '휙' */
+  foeSwing(p: THREE.Vector3, heavy = false) {
+    if (!this.ready()) return;
+    const out = this.spot(p);
+    if (heavy) this.sample('swing', 0.55, 0.8, { rateTo: 1.2, dest: out });
+    else this.sample('whoosh', 0.6, 1.25, { dest: out });
+  }
+
+  /** 발로 땅을 긁는 '슥' */
+  scrape(p: THREE.Vector3) {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const f = this.filter(ctx, 'bandpass', 900, 0.9);
+    f.frequency.setValueAtTime(700, t);
+    f.frequency.linearRampToValueAtTime(1500, t + 0.12);
+    this.chain(this.noiseSrc(ctx, t, 0.2), f, this.env(ctx, 0.3, 0.03, 0.1, t), this.spot(p));
+  }
+
+  /** 내가 맞음: 몸에 꽂히는 묵직한 '퍽'. 박치기가 더 크다 */
+  playerHurt(heavy: boolean) {
+    const ctx = this.ready();
+    if (!ctx) return;
+    this.sample('punch', heavy ? 0.95 : 0.7, heavy ? 0.8 : 1.15);
+    this.sample('thud', heavy ? 0.7 : 0.4, heavy ? 0.85 : 1.2);
+    this.thump(ctx, ctx.currentTime, heavy ? 95 : 130, 38, heavy ? 0.6 : 0.35, heavy ? 0.2 : 0.1);
+  }
+
   // 카툰 '뿅' (벽 구멍이 메워질 때, 허수아비가 사라지고 다시 설 때). 파일이 없으면 짧게 올라가는 음
   pop(p?: THREE.Vector3, pitch = 1, gain = 0.7) {
     const ctx = this.ready();

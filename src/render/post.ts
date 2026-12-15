@@ -16,6 +16,7 @@ uniform float uLineSeed;
 uniform float uAura;
 uniform float uAuraBeat;
 uniform float uTime;
+uniform float uHurt;
 
 void mainUv(inout vec2 uv) {
   if (uShockAmp > 0.0) {
@@ -75,6 +76,9 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
     c = mix(c, col, e * uAura * (0.55 + uAuraBeat * 0.25));
   }
 
+  // 맞음: 가장자리만 붉게 번쩍(가운데는 가리지 않는다)
+  if (uHurt > 0.0) c = mix(c, vec3(0.86, 0.1, 0.1), smoothstep(0.42, 1.0, length(v)) * uHurt * 0.75);
+
   if (uFlash > 0.0) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     vec3 inv = vec3(step(l, 0.4));
@@ -103,6 +107,7 @@ export class ImpactEffect extends Effect {
         ['uAura', new THREE.Uniform(0)],
         ['uAuraBeat', new THREE.Uniform(0)],
         ['uTime', new THREE.Uniform(0)],
+        ['uHurt', new THREE.Uniform(0)],
       ]),
     });
   }
@@ -121,6 +126,7 @@ export class PostFX {
   private flashFrames = 0; // 프레임이 낮아도 반전·빨강 두 장면을 최소 1프레임씩 보여 준다
   private lines = 0;
   charge = 0;
+  hurt = 0; // 맞은 직후 1 → 0
   aura = 0; // 필살 버프 기운(0~1)
   private beatAge = 9; // 마지막 심장 박동 뒤 흐른 시간
   /** 심장 박동: 기운 테두리가 짧게 차올랐다(0.07초) 부드럽게 잦아든다. 한 프레임에 확 튀면 일렁임이 초기화되는 것처럼 보였음 */
@@ -192,6 +198,8 @@ export class PostFX {
       e.u('uFlash').value = 0;
     }
 
+    this.hurt = Math.max(0, this.hurt - realDt * 2.6);
+    e.u('uHurt').value = this.hurt * this.hurt;
     this.lines = Math.max(0, this.lines - realDt * 3.5);
     e.u('uLines').value = clamp(this.lines, 0, 1);
     e.u('uVignette').value = 0.28 + this.charge * 0.45;

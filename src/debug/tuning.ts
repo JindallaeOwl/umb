@@ -116,6 +116,48 @@ export const tuning = {
     grabHoldDazed: 4, // 얼얼한 적을 잡았을 때
     grabHitExtend: 0.35, // 잡은 채로 때릴 때마다 늘어나는 시간
   },
+  // 덤비는 고블린(goblin.ts)
+  goblin: {
+    speed: 3.6, // 다가오는 속도(m/s, 플레이어는 6.5)
+    orbitSpeed: 2, // 맴도는 속도
+    orbit: 3.1, // 맴도는 거리(m)
+    attackers: 2, // 한꺼번에 덤비는 수
+    attackGap: 0.45, // 덤비기 시작하는 간격(초)
+    cooldownMin: 1.2, // 공격한 뒤 쉬는 시간(초)
+    cooldownMax: 2.8,
+    stabWind: 0.45, // 찌르기 예고(초)
+    stabFrom: 1.7, // 이 거리 안이면 찌르기 시작(m)
+    stabReach: 1.75, // 찌르기가 닿는 거리(m)
+    stabLunge: 5, // 찌를 때 내딛는 속도(m/s)
+    buttWind: 0.6, // 박치기 예고(초)
+    buttFrom: 2.3, // 박치기를 시작하는 거리(m)
+    buttTo: 4,
+    leapSpeed: 10, // 박치기로 날아드는 최고 속도(m/s)
+    buttShove: 9, // 박치기에 맞으면 밀려나는 속도(m/s)
+    sitChance: 0.6, // 벽에 박은 뒤 엉덩방아를 찧고 앉아 기절할 확률(나머지는 선 채 비틀)
+    flopTime: 1.05, // 빗나가 엎어져 있는 시간(초)
+    knifeSize: 1,
+    corpseTime: 0.9, // 쓰러진 뒤 사라지기까지(초)
+    dmgSlap: 1, // 깎이는 체력(고블린 10): 그냥 싸대기
+    dmgHeld: 2, // 잡은 채 1단
+    dmgCharge: 3, // 2단
+    dmgFull: 5, // 풀차지
+    dmgParry: 4, // 박치기 받아치기
+    parryStrength: 0.7, // 받아칠 때 타격 세기
+    dmgWall: 3, // 벽꿍 약
+    dmgChip: 6, // 벽꿍 중
+    dmgBreak: 9, // 벽꿍 강(뚫림)
+    dmgHit: 4, // 날아온 동료·사물에 맞음(날아간 쪽은 절반)
+    dmgRubble: 3, // 무너진 벽 조각에 맞음
+  },
+  // 플레이어 체력
+  health: {
+    max: 5, // 하트 수
+    safe: 0.8, // 맞은 뒤 무적(초)
+    dashSafe: 0.2, // 대시 무적(초)
+    camKick: 1, // 맞을 때 화면이 꺾이는 세기(0이면 끔)
+    waveHeal: 1, // 다 쓰러뜨리면 돌아오는 하트
+  },
   // 날아가는 모양 바리에이션: 날릴 때마다 비율대로 하나를 뽑는다
   flight: {
     flail: 1, // 발버둥치며 뒤로 젖혀 날아감

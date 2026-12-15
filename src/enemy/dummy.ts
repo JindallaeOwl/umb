@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { GoblinBrain, ActPose } from './goblin';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { bodyShape, headExtras, skinnedOutlineMat, Face, GOBLIN, HUMAN, ORC, type BodyShape, type Species, type Expr } from './dummyModel';
 import { toonMat, toonInstanced, toonVertexMat, addOutline } from '../render/toon';
@@ -13,6 +14,7 @@ import { ARENA_HALF } from '../world/arena';
 export type DummyState = 'idle' | 'stunned' | 'grabbed' | 'carried' | 'flying' | 'ragdoll' | 'recovering';
 
 export interface DummyType {
+  hp?: number; // 싸우는 적의 체력(goblin.ts가 붙었을 때만 쓴다). 연습 인형은 안 쓴다
   species: Species; // 몸 모양·색(종족마다 치수가 다르다)
   scale: number;
   mass: number;
@@ -24,7 +26,7 @@ export interface DummyType {
 export const DUMMY_TYPES = {
   human: { species: HUMAN, scale: 1, mass: 70, stunMax: 3, launchMul: 1 },
   orc: { species: ORC, scale: 1, mass: 120, stunMax: 5, launchMul: 0.65 },
-  goblin: { species: GOBLIN, scale: 1, mass: 45, stunMax: 2, launchMul: 1.35 },
+  goblin: { species: GOBLIN, scale: 1, mass: 45, stunMax: 2, launchMul: 1.35, hp: 10 },
 } satisfies Record<string, DummyType>;
 
 interface PartDef {
@@ -82,6 +84,7 @@ interface Part {
 }
 
 const _v = new THREE.Vector3();
+const _ad = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
@@ -117,6 +120,7 @@ function keyed(t: number, keys: [number, number][]) {
 }
 const _q3 = new THREE.Quaternion();
 const _X = new THREE.Vector3(1, 0, 0);
+const _Z = new THREE.Vector3(0, 0, 1);
 
 export const HEAD_PART = 2;
 
@@ -147,6 +151,10 @@ export class Dummy {
   readonly topY: number;
   private torsoUp: number; // 캡슐 중심에서 몸통 뼈까지 높이
   state: DummyState = 'idle';
+  /** 싸우는 적이면 행동(goblin.ts)이 붙어 있고 체력이 있다. 연습 인형은 없음 */
+  brain?: GoblinBrain;
+  hp = 0;
+  dead = false; // 체력이 다함: 래그돌로 쓰러진 뒤 일어나지 않고 뿅 사라진다
   stun = 0;
   ragdollStart = 0;
 
@@ -643,6 +651,73 @@ export class Dummy {
     }
   }
 
+  // ── 싸우는 적 ─────────────────────────────
+  get handBone() {
+    return this.parts[ARM_R].mesh;
+  }
+
+  get facing() {
+    return this.yaw;
+  }
+
+  faceTo(yaw: number) {
+    this.yaw = yaw;
+  }
+
+  /** 수평 속도를 바로 준다(vy를 주면 뛰어오른다) */
+  drive(x: number, z: number, vy?: number) {
+    this.capsule.setLinvel({ x, y: vy ?? this.capsule.linvel().y, z }, true);
+  }
+
+  /** 걷기: 바라는 속도로 부드럽게 */
+  walk(x: number, z: number, dt: number) {
+    const v = this.capsule.linvel();
+    const a = 1 - Math.exp(-14 * dt);
+    this.capsule.setLinvel({ x: v.x + (x - v.x) * a, y: v.y, z: v.z + (z - v.z) * a }, true);
+  }
+
+  /** 공중에서 감속 없이(날아드는 박치기) / 평소로 */
+  setFree(on = false) {
+    if (this.state === 'flying') return; // 날아가는 동안의 감속은 launch가 정한다
+    this.capsule.setLinearDamping(on ? 0 : 5);
+  }
+
+  /** 체력 깎기. 이번에 다 닳았으면 true. dir을 주면 서 있던 몸이 그쪽으로 쓰러진다 */
+  hurt(n: number, dir?: THREE.Vector3) {
+    if (!this.brain || this.dead || this.gone) return false;
+    this.hp -= n;
+    if (this.hp > 0) return false;
+    this.dead = true;
+    if (dir && (this.standing || this.state === 'grabbed')) {
+      _ad.copy(dir).setY(0);
+      if (_ad.lengthSq() > 1e-4) _ad.normalize();
+      this.launch(_ad.multiplyScalar(5.5).setY(3.2).divideScalar(this.type.launchMul));
+    }
+    return true;
+  }
+
+  /** 치워 둠: 안 보이고 부딪히지 않는다(되돌리려면 reset·spawnAt) */
+  park() {
+    this.reset();
+    this.capsule.setEnabled(false);
+    this.root.visible = false;
+    this.goneT = Infinity;
+    if (this.brain?.knife.held) this.brain.knife.hide(); // 떨어뜨린 칼은 바닥에 남아 있다가 사라진다
+  }
+
+  /** 그 자리에 뿅 등장 */
+  spawnAt(x: number, z: number, yaw: number) {
+    this.home.set(x, 0, z);
+    this.homeYaw = yaw;
+    this.reset();
+    this.hp = this.type.hp ?? 0;
+    this.dead = false;
+    this.brain?.spawn();
+    this.spawnPop = 0;
+    this.root.scale.setScalar(0.001);
+    this.onPoof?.(new THREE.Vector3(x, this.centerY, z), true);
+  }
+
   knock(vel: THREE.Vector3) {
     if (!this.standing) return;
     this.capsule.setLinvel({ x: vel.x, y: Math.max(0, vel.y), z: vel.z }, true);
@@ -785,6 +860,7 @@ export class Dummy {
     const v = vel.clone().multiplyScalar(this.type.launchMul);
     this.capsule.setLinvel(v, true);
     this.preVel.copy(v);
+    this.brain?.knife.drop(v); // 날아가면 칼을 놓친다
     this.pickFlyStyle(v);
   }
 
@@ -802,6 +878,11 @@ export class Dummy {
 
   // 하늘 너머로 사라짐: 안 보이고 부딪히지 않다가 delay초 뒤 제자리에 뿅
   vanish(delay: number) {
+    if (this.brain) {
+      this.dead = true;
+      this.park();
+      return;
+    }
     this.reset();
     this.capsule.setEnabled(false);
     this.root.visible = false;
@@ -912,6 +993,11 @@ export class Dummy {
 
   private respawn(at: { x: number; y: number; z: number }) {
     this.onPoof?.(new THREE.Vector3(at.x, at.y, at.z), false);
+    if (this.brain) {
+      this.dead = true;
+      this.park();
+      return;
+    }
     this.reset();
     this.spawnPop = 0;
     this.onPoof?.(new THREE.Vector3(this.home.x, this.centerY, this.home.z), true);
@@ -1117,6 +1203,12 @@ export class Dummy {
         const overCap = ragdollCount > d.maxRagdolls;
         // 벽을 뚫고 마당으로 나갔으면 잠깐 누워 있다가 '뿅' 사라지고 제자리에 다시 선다
         const pp = this.parts[PELVIS].body.translation();
+        // 체력이 다한 적: X 눈으로 잠깐 누워 있다가 뿅 사라진다
+        if (this.dead) {
+          const w = tuning.goblin.corpseTime;
+          if ((now - this.ragdollStart > w && still) || now - this.ragdollStart > w + 1.5 || overCap) this.respawn(pp);
+          break;
+        }
         if (Math.abs(pp.x) > ARENA_HALF || Math.abs(pp.z) > ARENA_HALF) {
           const wait = tuning.walls.respawnDelay;
           if ((now - this.ragdollStart > wait && still) || now - this.ragdollStart > wait + 2.5 || overCap) this.respawn(pp);
@@ -1171,6 +1263,7 @@ export class Dummy {
 
   // ── 렌더 ─────────────────────────────────
   render(alpha: number, dt: number) {
+    if (!this.root.visible) return; // 치워 둔 몸
     this.time += dt;
     const head = this.parts[HEAD];
 
@@ -1281,6 +1374,9 @@ export class Dummy {
     this.root.quaternion.copy(this.visualQ);
     if (roll) this.root.quaternion.multiply(_q2.setFromAxisAngle(UP, roll));
     if (this.spawnPop < 0) this.root.scale.set(1 - stretch * 0.5, 1 + stretch, 1 - stretch * 0.5);
+    const act = this.brain && (this.state === 'idle' || this.state === 'stunned') ? this.brain.pose(alpha / 60, dt) : null;
+    if (act) this.applyAct(act);
+    else if (this.brain && this.state === 'grabbed' && this.stateTime < 0.12) this.applyAct(this.brain.lifted(1 - this.stateTime / 0.12));
 
     const P = this.parts;
     // 고개 털기: 좌우로 빠르게 몇 번 흔들고 잦아든다. 고개는 살짝 갸웃, 몸통은 반대로 조금
@@ -1296,8 +1392,35 @@ export class Dummy {
     P[ARM_R].pivot.rotation.set(-pose.armUp * (this.state === 'flying' ? 0.85 : 1), 0, -pose.armOut);
     P[LEG_L].pivot.rotation.set(pose.legSwing, 0, 0.04 + pose.legOut);
     P[LEG_R].pivot.rotation.set(-pose.legSwing, 0, -0.04 - pose.legOut);
+    P[ARM_R].pivot.scale.y = act ? act.reach : 1;
+    if (act) {
+      P[TORSO].pivot.rotation.set(act.tp, act.ty - sh * 0.12, act.tr + this.tilt * 0.35);
+      P[HEAD].pivot.rotation.set(act.hp, act.hy + this.headYaw * 0.9 + sh, act.hr + this.headYaw * 0.15 + sh * 0.3);
+      P[ARM_L].pivot.rotation.set(-act.uL, 0, act.oL);
+      P[ARM_R].pivot.rotation.set(-act.uR, 0, -act.oR);
+      P[LEG_L].pivot.rotation.set(act.lL, 0, 0.04 + act.lo);
+      P[LEG_R].pivot.rotation.set(act.lR, 0, -0.04 - act.lo);
+    }
+    if (this.brain) {
+      const kp = this.brain.knife.pivot;
+      kp.rotation.x = act ? act.knife : 0;
+      kp.scale.y = act ? 1 / act.reach : 1; // 늘어난 팔에 칼까지 늘어나지 않게
+    }
     const sq = this.squash;
     head.mesh.scale.set(1 + sq * 0.25, 1 - sq * 0.2, 1 + sq * 0.15);
+  }
+
+  // 몸 전체를 눕히고 기울이고 늘인다(발바닥 기준). 앞으로 누우면 머리 끝이 캡슐 앞면을 넘지 않게 뒤로 당긴다(벽을 뚫고 보이지 않게)
+  private applyAct(a: ActPose) {
+    const r = this.root;
+    r.quaternion.multiply(_q2.setFromAxisAngle(_X, a.pitch));
+    if (a.roll) r.quaternion.multiply(_q2.setFromAxisAngle(_Z, a.roll));
+    const sxz = 1 / Math.sqrt(a.sy);
+    if (this.spawnPop < 0) r.scale.set(sxz, a.sy, sxz);
+    r.position.y += a.dy + this.centerY * (a.sy - 1) * Math.cos(Math.min(1.57, Math.abs(a.pitch)));
+    const back = Math.max(0, this.topY * a.sy * Math.sin(Math.max(0, a.pitch)) - this.capR);
+    r.position.x -= Math.sin(this.yaw) * back;
+    r.position.z -= Math.cos(this.yaw) * back;
   }
 
   // ── 일어나기: 카툰식 '뿅' ─────────────────────
@@ -1377,6 +1500,7 @@ export class Dummy {
     const s = this.state;
     if (s === 'flying') return 'fly';
     if (this.sinceHit < 0.3) return 'hit';
+    if (s === 'idle' && this.brain?.act === 'splat') return 'hit'; // 벽에 박음
     if (s === 'recovering' && !this.gu.landed) return 'hit'; // 끙차: 질끈 감고 튀어 오른다
     if (this.shakeT >= 0 && (s === 'idle' || s === 'grabbed')) return 'hit'; // 고개 털 땐 질끈
     if (s === 'ragdoll' || s === 'carried') return 'fly';

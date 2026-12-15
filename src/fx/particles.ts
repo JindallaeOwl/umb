@@ -144,12 +144,15 @@ class Group {
   private curl: Float32Array; // 축 xyz + 속도
   private v0: Float32Array; // 처음 속력 (소용돌이는 빠를 때만 돈다)
   private low: Uint8Array;
+  private bright: Float32Array; // 조각마다 밝기
+  private seed: Float32Array; // 연기 노이즈 씨앗
   private aspect: Float32Array | null = null;
   live = 0; // 지금 살아 있는 개수
   private dis: THREE.InstancedBufferAttribute | null = null;
+  private seedAt: THREE.InstancedBufferAttribute | null = null;
   private next = 0;
   private alive = 0;
-  private high = 0; // 살아 있는 것 중 가장 큰 번호 + 1 (그리는 개수)
+  private high = 0; // 살아 있는 것 중 가장 큰 번호 + 1 (훑는 범위. 그리는 건 살아 있는 것만 앞으로 모아서)
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
@@ -169,6 +172,8 @@ class Group {
     private onLand?: (p: THREE.Vector3, vel: THREE.Vector3, size: number) => void,
   ) {
     const n = def.max;
+    this.bright = new Float32Array(n).fill(1);
+    this.seed = new Float32Array(n);
     const mat = def.smoke ? smokeMaterial(def.color) : def.drop ? dropMat(def.color, def.drop.emissive) : toonMat(def.color);
     this.mesh = new THREE.InstancedMesh(def.geo, mat, n);
     if (def.drop) {
@@ -182,10 +187,11 @@ class Group {
     if (def.smoke) {
       this.dis = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
       this.dis.setUsage(THREE.DynamicDrawUsage);
-      const seed = new Float32Array(n);
-      for (let i = 0; i < n; i++) seed[i] = Math.random() * 10;
+      for (let i = 0; i < n; i++) this.seed[i] = Math.random() * 10;
+      this.seedAt = new THREE.InstancedBufferAttribute(this.seed.slice(), 1);
+      this.seedAt.setUsage(THREE.DynamicDrawUsage);
       def.geo.setAttribute('aDis', this.dis);
-      def.geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 1));
+      def.geo.setAttribute('aSeed', this.seedAt);
       for (let i = 0; i < n; i++) this.mesh.setColorAt(i, _white);
       this.mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
     }
@@ -280,14 +286,9 @@ class Group {
     }
     if (this.mesh.instanceColor) {
       const t = this.def.tint;
-      const b = o?.bright ?? (t ? rand(t[0], t[1]) : 1);
-      this.c.setRGB(b, b, b);
-      this.mesh.setColorAt(i, this.c);
-      this.mesh.instanceColor.needsUpdate = true;
+      this.bright[i] = o?.bright ?? (t ? rand(t[0], t[1]) : 1);
     }
     if (i + 1 > this.high) this.high = i + 1;
-    this.mesh.count = this.high;
-    if (this.outline) this.outline.count = this.high;
     this.alive = 1;
     this.live++;
     this.mesh.visible = true;
@@ -305,12 +306,8 @@ class Group {
       this.life[i] -= dt;
       const k = i * 3;
       if (this.life[i] <= 0) {
-        this.m.makeScale(0, 0, 0);
-        this.mesh.setMatrixAt(i, this.m);
         continue;
       }
-      high = i + 1;
-      live++;
       const drag = this.dragK[i] === d.drag ? baseDrag : Math.exp(-this.dragK[i] * dt);
       this.vel[k + 1] -= d.gravity * dt;
       this.vel[k] *= drag;
@@ -334,8 +331,6 @@ class Group {
         this.dv.set(this.vel[k], this.vel[k + 1], this.vel[k + 2]);
         if (this.onHit(this.p, this.dv, dt, this.size[i], this.maxLife[i] - this.life[i], this.tag[i])) {
           this.life[i] = 0;
-          this.m.makeScale(0, 0, 0);
-          this.mesh.setMatrixAt(i, this.m);
           continue;
         }
       }
@@ -350,8 +345,6 @@ class Group {
           this.dv.set(this.vel[k], this.vel[k + 1], this.vel[k + 2]);
           this.onLand?.(this.p, this.dv, this.size[i]);
           this.life[i] = 0;
-          this.m.makeScale(0, 0, 0);
-          this.mesh.setMatrixAt(i, this.m);
           continue;
         }
         this.pos[k + 1] = floor;
@@ -387,7 +380,8 @@ class Group {
         sc *= 0.3 + 0.7 * pop;
         const ds = Math.min(S.dissolveStart, 0.99);
         const dv = t <= ds ? 0 : Math.pow((t - ds) / (1 - ds), S.dissolveCurve);
-        this.dis.setX(i, dv * 1.02);
+        this.dis.setX(live, dv * 1.02);
+        this.seedAt!.setX(live, this.seed[i]);
         sc *= 1 - S.dissolveShrink * dv; // 깎이면서 살짝 오므라들어 가는 조각이 남지 않게
       }
       this.p.set(this.pos[k], this.pos[k + 1], this.pos[k + 2]);
@@ -406,14 +400,22 @@ class Group {
         else this.s.setScalar(sc);
       }
       this.m.compose(this.p, this.q, this.s);
-      this.mesh.setMatrixAt(i, this.m);
+      // 빈 칸을 건너뛰고 앞에서부터 채운다: 오래 사는 것 하나가 뒤쪽 칸에 있어도 빈 칸까지 그리지 않게
+      this.mesh.setMatrixAt(live, this.m);
+      if (this.mesh.instanceColor) {
+        const b = this.bright[i];
+        this.mesh.setColorAt(live, this.c.setRGB(b, b, b));
+      }
+      live++;
+      high = i + 1;
     }
     this.high = high;
     this.live = live;
-    this.mesh.count = high;
-    if (this.outline) this.outline.count = high;
+    this.mesh.count = live;
+    if (this.outline) this.outline.count = live;
     this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.dis) this.dis.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    if (this.dis) this.dis.needsUpdate = this.seedAt!.needsUpdate = true;
     if (high === 0) {
       this.alive = 0;
       this.mesh.visible = false;

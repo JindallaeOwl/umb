@@ -205,6 +205,11 @@ export class SlapSystem {
       dm.hitPart(at.part, imp.clone().multiplyScalar(60).setY(25), now);
       this.d.impact.hit({ strength, point: at.point, dir: imp, kind: 'slap', gore: at.head, mouth: at.mouth, bruise: at.bruise, source: 1 << dm.id, dust: !at.head, quick: true });
       this.d.onHit(0.25);
+      dm.hurt(tuning.goblin.dmgSlap);
+      return;
+    }
+    if (dm && dm.brain?.slapped()) {
+      this.parry(dm);
       return;
     }
     if (dm) {
@@ -215,6 +220,7 @@ export class SlapSystem {
       dm.knock(_fwd.clone().setY(0).normalize().multiplyScalar(s.quickKnockback).addScaledVector(swingDir, 1.2));
       this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.7).addScaledVector(_fwd, 0.3).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, bruise: at.bruise, source: 1 << dm.id, dust: !at.head, quick: true });
       this.d.onHit(strength);
+      dm.hurt(tuning.goblin.dmgSlap, _fwd);
       return;
     }
     // 사물: 그냥 싸대기로도 부서진다(히트스톱 없이)
@@ -227,6 +233,22 @@ export class SlapSystem {
       this.d.impact.hit({ strength: 0.3, point: at, dir: imp, kind: 'break', quick: true });
       this.d.onHit(0.25);
     }
+  }
+
+  // 날아드는 박치기를 싸대기로 받아침: 그대로 튕겨 날아간다(차지처럼 히트스톱)
+  private parry(dm: Dummy) {
+    const strength = tuning.goblin.parryStrength;
+    const swingDir = _left.clone().multiplyScalar(this.swingBack ? -1 : 1);
+    const at = this.strike(dm, strength, this.swingBack ? -1 : 1);
+    dm.react(strength, swingDir);
+    dm.hurt(tuning.goblin.dmgParry);
+    this.d.impact.hit({ strength, point: at.point, dir: swingDir.clone().multiplyScalar(0.5).addScaledVector(_fwd, 0.5).normalize(), kind: 'slap', gore: at.head, mouth: at.mouth, bruise: at.bruise, source: 1 << dm.id, dust: !at.head });
+    this.d.onHit(strength);
+    const dir = _fwd.clone();
+    dir.y = Math.max(dir.y, -0.05) + tuning.slap.launchLift;
+    const speed = lerp(tuning.slap.launchSpeedMin, tuning.slap.launchSpeedMax, strength);
+    dm.launch(dir.normalize().multiplyScalar(speed).addScaledVector(swingDir, speed * 0.1));
+    this.d.sfx.fly(strength);
   }
 
   // 시선이 닿은 부위에 자국을 남기고, 맞은 자리를 돌려준다. mirror: 1 = 손바닥, -1 = 손등
@@ -519,12 +541,19 @@ export class SlapSystem {
     this.d.onHit(strength);
 
     if (!launch) {
+      if (dm.hurt(tuning.goblin.dmgHeld, _fwd) && !dm.isHeld) {
+        // 잡은 채 때려 쓰러뜨림: 손에서 놓친다
+        this.held = null;
+        this.d.hands.letGo();
+        return;
+      }
       // 축 늘어진 몸은 맞은 부위가 휙 꺾여 출렁인다
       if (dm.state === 'carried') dm.hitPart(at.part, swingDir.clone().multiplyScalar(25 + strength * 45).addScaledVector(_fwd, 8), 0);
       dm.heldHit(); // 1단은 계속 잡고 있다. 맞을수록 덜 버둥대고 오래 잡혀 있다
       return;
     }
 
+    dm.hurt(full ? tuning.goblin.dmgFull : tuning.goblin.dmgCharge);
     const dir = _fwd.clone();
     dir.y = Math.max(dir.y, -0.05) + s.launchLift;
     dir.normalize();
@@ -533,6 +562,19 @@ export class SlapSystem {
     this.d.sfx.fly(strength);
     this.held = null;
     this.d.hands.letGo();
+  }
+
+  /** 쓰러짐: 차지를 멈추고 들고 있던 것을 놓는다 */
+  abort() {
+    if (this.charging) this.cancelCharge();
+    this.pending = null;
+    this.queued = false;
+    if (this.held) this.dropHeld();
+    if (this.heldProp) {
+      this.heldProp.release();
+      this.heldProp = null;
+      this.d.hands.letGo();
+    }
   }
 
   reset() {

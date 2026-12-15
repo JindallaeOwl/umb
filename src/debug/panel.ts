@@ -11,7 +11,7 @@ export interface Stats {
 }
 
 // 튜닝용 패널. 기본은 숨김, ` 키로 연다.
-export function createPanel(stats: Stats, onReset: () => void, onJuice: () => void) {
+export function createPanel(stats: Stats, onReset: () => void, onJuice: () => void, onFight: () => void) {
   const gui = new GUI({ title: 'tuning', width: 300 });
   gui.hide();
 
@@ -137,6 +137,38 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   dm.add(d, 'grabHoldFresh', 0.2, 5, 0.1);
   dm.add(d, 'grabHoldDazed', 0.5, 10, 0.1);
   dm.add(d, 'grabHitExtend', 0, 2, 0.05);
+
+  const gb = gui.addFolder('goblin');
+  gb.add({ fight: onFight }, 'fight').name('고블린 싸움 켜기/끄기 (G)');
+  const g = tuning.goblin;
+  gb.add(g, 'speed', 0.5, 8, 0.1);
+  gb.add(g, 'orbitSpeed', 0, 6, 0.1);
+  gb.add(g, 'orbit', 1.5, 6, 0.1);
+  gb.add(g, 'attackers', 0, 5, 1);
+  gb.add(g, 'sitChance', 0, 1, 0.05);
+  gb.add(g, 'attackGap', 0, 2, 0.05);
+  gb.add(g, 'cooldownMin', 0, 6, 0.1);
+  gb.add(g, 'cooldownMax', 0, 8, 0.1);
+  gb.add(g, 'stabWind', 0.15, 1.2, 0.01);
+  gb.add(g, 'stabFrom', 1, 3, 0.05);
+  gb.add(g, 'stabReach', 1, 3, 0.05);
+  gb.add(g, 'stabLunge', 0, 12, 0.5);
+  gb.add(g, 'buttWind', 0.2, 1.5, 0.01);
+  gb.add(g, 'buttFrom', 1, 4, 0.1);
+  gb.add(g, 'buttTo', 2, 7, 0.1);
+  gb.add(g, 'leapSpeed', 6, 18, 0.5);
+  gb.add(g, 'buttShove', 0, 20, 0.5);
+  gb.add(g, 'flopTime', 0.6, 2.5, 0.05);
+  gb.add(g, 'knifeSize', 0.5, 2, 0.05);
+  gb.add(g, 'corpseTime', 0.2, 4, 0.1);
+  gb.add(g, 'parryStrength', 0.2, 1, 0.05);
+  for (const n of ['dmgSlap', 'dmgHeld', 'dmgCharge', 'dmgFull', 'dmgParry', 'dmgWall', 'dmgChip', 'dmgBreak', 'dmgHit', 'dmgRubble'] as const) gb.add(g, n, 0, 10, 1);
+  const hl = tuning.health;
+  gb.add(hl, 'max', 1, 10, 1).name('하트 수');
+  gb.add(hl, 'safe', 0, 2, 0.05).name('맞은 뒤 무적');
+  gb.add(hl, 'dashSafe', 0, 0.6, 0.01).name('대시 무적');
+  gb.add(hl, 'camKick', 0, 2, 0.05).name('맞을 때 화면 꺾임');
+  gb.add(hl, 'waveHeal', 0, 5, 1).name('한 판 뒤 회복');
 
   const fl = gui.addFolder('flight');
   const ft = tuning.flight;

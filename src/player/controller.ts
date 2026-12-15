@@ -22,6 +22,10 @@ export class Player {
   readonly pushBack = new THREE.Vector3();
   /** 대시를 시작할 때 */
   onDash?: () => void;
+  /** 쓰러져 있는 동안: 조작을 받지 않는다 */
+  down = false;
+  private dashAge = 9;
+  private shoveT = 0;
   private dashLeft = 0;
   private dashCd = 0;
   private dashDir = new THREE.Vector3();
@@ -74,6 +78,20 @@ export class Player {
     return Math.hypot(this.vel.x, this.vel.z);
   }
 
+  /** 대시 무적 시간 안인가 */
+  get dodging() {
+    return this.dashAge < tuning.health.dashSafe;
+  }
+
+  /** 맞아서 밀려남: 잠깐 조작이 덜 먹는다 */
+  shove(v: THREE.Vector3) {
+    this.vel.x = v.x;
+    this.vel.z = v.z;
+    if (v.y > 0) this.vel.y = Math.max(this.vel.y, v.y);
+    this.dashLeft = 0;
+    this.shoveT = 0.25;
+  }
+
   fixedUpdate(dt: number, input: Input) {
     const p = tuning.player;
     const a = input.axis();
@@ -81,10 +99,14 @@ export class Player {
     const cos = Math.cos(this.yaw);
     // 입력을 시점 방향으로 돌린다
     const wish = new THREE.Vector3(a.x * cos + a.z * sin, 0, -a.x * sin + a.z * cos);
+    if (this.down) wish.set(0, 0, 0);
     if (wish.lengthSq() > 1) wish.normalize();
 
     this.dashCd -= dt;
-    if (input.consumePressed('dash') && this.dashCd <= 0) {
+    this.dashAge += dt;
+    this.shoveT -= dt;
+    if (input.consumePressed('dash') && this.dashCd <= 0 && !this.down) {
+      this.dashAge = 0;
       this.dashDir.copy(wish.lengthSq() > 0.01 ? wish : this.flatForward(new THREE.Vector3())).normalize();
       this.dashLeft = p.dashTime;
       this.dashCd = p.dashCooldown;
@@ -97,7 +119,7 @@ export class Player {
       this.vel.z = this.dashDir.z * p.dashSpeed;
     } else {
       const target = wish.multiplyScalar(p.speed * this.speedScale);
-      const accel = (this.grounded ? p.accel : p.airAccel) * dt;
+      const accel = (this.grounded ? p.accel : p.airAccel) * (this.shoveT > 0 ? 0.3 : 1) * dt;
       const dx = target.x - this.vel.x;
       const dz = target.z - this.vel.z;
       const len = Math.hypot(dx, dz);
@@ -106,7 +128,7 @@ export class Player {
       this.vel.z += dz * k;
     }
 
-    if (this.grounded && input.consumePressed('jump')) this.vel.y = p.jumpSpeed;
+    if (this.grounded && input.consumePressed('jump') && !this.down) this.vel.y = p.jumpSpeed;
     this.vel.y -= p.gravity * dt;
 
     const desired = { x: this.vel.x * dt + this.pushBack.x, y: this.vel.y * dt, z: this.vel.z * dt + this.pushBack.z };
@@ -131,5 +153,7 @@ export class Player {
     this.vel.set(0, 0, 0);
     this.yaw = 0;
     this.pitch = 0;
+    this.down = false;
+    this.dashLeft = this.shoveT = 0;
   }
 }

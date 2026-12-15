@@ -306,7 +306,7 @@ export class BodyShape {
     const top = sp.headC[1] + sp.headR;
     const L = Math.max(top, 2 * (sp.shoulder[0] + Math.sin(sp.restArm) * sp.armLen + sp.handR)) + 0.3; // 격자 한 변(m)
     const CY = top / 2; // 격자 중심 높이
-    const RES = Math.round(60 * Math.max(1, L / 2.2));
+    const RES = Math.round(60 * Math.max(0.8, L / 2.2)); // 작은 몸은 성기게(칸 크기는 인간과 같다. 고블린은 여럿 나온다)
     const mc = new MarchingCubes(RES, new THREE.MeshBasicMaterial(), false, false, 80000);
     mc.isolation = 0;
     const half = RES / 2;
