@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { GoblinBrain, ActPose } from './goblin';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { bodyShape, headExtras, skinnedOutlineMat, Face, GOBLIN, HUMAN, ORC, type BodyShape, type Species, type Expr } from './dummyModel';
-import { toonMat, toonInstanced, toonVertexMat, addOutline } from '../render/toon';
+import { toonMat, toonInstanced } from '../render/toon';
+import { parts } from '../render/parts';
 import { puffyStar } from '../render/shapes';
 import { BodyMarks } from './bodyMarks';
 import { patchOutfit } from './outfit';
@@ -343,10 +344,7 @@ export class Dummy {
     const ex = headExtras(sp);
     if (ex) {
       ex.scale(k, k, k);
-      const m = new THREE.Mesh(ex, toonVertexMat());
-      m.castShadow = true;
-      addOutline(m, 0.012 * k);
-      this.parts[HEAD].mesh.add(m);
+      this.parts[HEAD].mesh.add(parts.part(ex, { outline: 0.012 * k, cast: true, receive: false }));
     }
     this.stars = this.buildStars();
     this.parts[HEAD].mesh.add(this.stars);

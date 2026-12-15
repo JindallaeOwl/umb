@@ -8,7 +8,8 @@ import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, bloodColor, bloodDry, bloodFlo
 // 세로 면에 묻은 큰 자국은 묻은 순간의 아래쪽으로 주르륵 흘러내린다.
 
 export const SB_MAX = 12; // 물체 하나에 남는 핏자국 수(넘치면 오래된 것부터 덮어씀)
-const PER = 4; // 핏자국 하나에 vec4 4개
+export const SB_PER = 4; // 핏자국 하나에 vec4 4개
+const PER = SB_PER;
 
 /** 모든 표면 피 재질이 같이 쓰는 값 */
 export const sbShared = {
@@ -26,12 +27,14 @@ const _t = new THREE.Vector3();
 export class BloodSlots {
   readonly data = Array.from({ length: SB_MAX * PER }, () => new THREE.Vector4());
   readonly count = { value: 0 };
+  version = 0; // 바뀔 때마다 1씩(텍스처로 올릴 때를 알려고)
   private next = 0;
 
   /**
    * pos·n·down·vel은 모두 물체 자기 좌표. down = 중력 방향, vel = 핏방울 속도, size = 반지름 대략(m)
    */
   add(pos: THREE.Vector3, n: THREE.Vector3, down: THREE.Vector3, vel: THREE.Vector3, size: number) {
+    this.version++;
     const i = this.next;
     this.next = (this.next + 1) % SB_MAX;
     this.count.value = Math.min(SB_MAX, this.count.value + 1);
@@ -63,6 +66,7 @@ export class BloodSlots {
   }
 
   clear() {
+    this.version++;
     this.count.value = 0;
     this.next = 0;
   }
@@ -157,6 +161,25 @@ export function curvedBloodGLSL(pos: string, nrm: string) {
 /** 셰이더 uniforms에 넣을 값 */
 export function bloodUniforms(slots: BloodSlots) {
   return { uSb: { value: slots.data }, uSbN: slots.count, ...sbShared };
+}
+
+/**
+ * 한 메시로 합친 물건들(render/parts.ts)의 셰이더에 끼운다. 핏자국 목록은 물건마다 한 줄씩 텍스처에서 읽는다
+ * (정점 속성 part.y = 줄 번호, bloodPos = 물체 자기 좌표)
+ */
+export function patchBatchBlood(sh: { uniforms: Record<string, THREE.IUniform>; vertexShader: string; fragmentShader: string }, tex: THREE.IUniform) {
+  Object.assign(sh.uniforms, sbShared, { sbTex: tex });
+  const V = 'flat varying int vSbRow;\nvarying vec3 vSbP;\nvarying vec3 vSbN;\n';
+  sh.vertexShader = sh.vertexShader
+    .replace('void main() {', 'attribute vec3 bloodPos;\n' + V + 'void main() {\nvSbRow = int(floor(part.y + 0.5));\nvSbP = bloodPos;\nvSbN = normal;');
+  const head = FRAG_UNIFORMS.replace(/uniform vec4 uSb\[.*\n/, 'uniform highp sampler2D sbTex;\n').replace(/uniform int uSbN;/, V);
+  const body =
+    `int uSbN = vSbRow < 0 ? 0 : int(texelFetch(sbTex, ivec2(${SB_MAX * PER}, vSbRow), 0).x + 0.5);\n` +
+    FRAG_BODY.replace(/uSb\[(.+?)\]/g, 'texelFetch(sbTex, ivec2($1, vSbRow), 0)');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\n' + head)
+    .replace('#include <color_fragment>', '#include <color_fragment>\n' + body)
+    .replace('#include <opaque_fragment>', FRAG_OUT + '\n#include <opaque_fragment>');
 }
 
 /**

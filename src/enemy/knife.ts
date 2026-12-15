@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { addOutline, paint, toonVertexMat } from '../render/toon';
+import { paint } from '../render/toon';
+import { parts as batch } from '../render/parts';
 import { tuning } from '../debug/tuning';
 import { clamp, rand } from '../core/pool';
 import type { Dummy } from './dummy';
@@ -47,7 +48,7 @@ const _l = new THREE.Quaternion();
 export class Knife {
   held = true;
   readonly pivot = new THREE.Object3D(); // 손에 붙는 자리(돌리면 칼 각도)
-  private mesh: THREE.Mesh;
+  private mesh: THREE.Object3D;
   private v = new THREE.Vector3();
   private spin = new THREE.Vector3();
   private phase: 'spin' | 'hop' | 'lie' = 'spin'; // 빙글 → 마지막으로 튀며 눕기 → 바닥
@@ -64,8 +65,7 @@ export class Knife {
   private age = -1; // 떨어진 뒤 시간(<0 이면 손에 있거나 치워 둠)
 
   constructor(d: Dummy, private scene: THREE.Scene) {
-    this.mesh = new THREE.Mesh(knifeGeometry(), toonVertexMat());
-    addOutline(this.mesh, 0.012);
+    this.mesh = batch.part(knifeGeometry(), { outline: 0.012, cast: false, receive: false });
     this.pivot.position.set(0, -(d.sp.armLen / 2) * d.k, 0);
     d.handBone.add(this.pivot);
     this.attach();

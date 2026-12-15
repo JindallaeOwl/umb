@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import { Interp } from '../physics/interp';
-import { toonMesh, toonVertexMat, toonMat, paint } from '../render/toon';
-import { BloodSlots, bloodMat } from '../fx/surfaceBlood';
+import { paint } from '../render/toon';
+import { parts } from '../render/parts';
+import { BloodSlots } from '../fx/surfaceBlood';
 import { rand } from '../core/pool';
 import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
@@ -17,7 +18,7 @@ interface PieceDef {
 
 interface Piece {
   body: RAPIER.RigidBody;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   interp: Interp;
   local: THREE.Vector3;
 }
@@ -59,11 +60,11 @@ const PIECE_LIFE = 3;
 const PIECE_FADE = 0.35;
 
 const geoCache = new Map<string, THREE.BoxGeometry>();
-function boxGeo(s: [number, number, number]) {
-  const key = s.join(',');
+function boxGeo(s: [number, number, number], color: number) {
+  const key = s.join(',') + color;
   let g = geoCache.get(key);
   if (!g) {
-    g = new THREE.BoxGeometry(...s);
+    g = paint(new THREE.BoxGeometry(...s), color) as THREE.BoxGeometry;
     geoCache.set(key, g);
   }
   return g;
@@ -84,7 +85,7 @@ let chairGeo: THREE.BufferGeometry | null = null;
 function getChairGeo() {
   if (!chairGeo) {
     chairGeo = mergeGeometries(
-      CHAIR_PIECES.map((p) => new THREE.BoxGeometry(...p.size).translate(...p.pos)),
+      CHAIR_PIECES.map((p) => paint(new THREE.BoxGeometry(...p.size).translate(...p.pos), COLORS.chair)),
     );
   }
   return chairGeo;
@@ -92,7 +93,7 @@ function getChairGeo() {
 
 export class Prop {
   readonly body: RAPIER.RigidBody;
-  readonly mesh: THREE.Mesh;
+  readonly mesh: THREE.Object3D; // 자리표(실제 그리기는 render/parts.ts가 한꺼번에)
   private world: RAPIER.World;
   readonly interp: Interp;
   readonly pieces: Piece[] = [];
@@ -135,7 +136,7 @@ export class Prop {
     this.body = w.createRigidBody(bodyDesc);
 
     if (kind === 'crate') {
-      this.mesh = toonMesh(getCrateGeo(), color, { outline: 0.025, mat: bloodMat(toonVertexMat(), this.blood) });
+      this.mesh = parts.part(getCrateGeo(), { outline: 0.025, cast: true, receive: true, blood: this.blood });
       const c = w.createCollider(
         RAPIER.ColliderDesc.cuboid(0.4, 0.4, 0.4).setMass(9).setFriction(0.8).setCollisionGroups(GROUPS.prop),
         this.body,
@@ -143,7 +144,7 @@ export class Prop {
       phys.own(c, { kind: 'prop', id });
       this.colliders.push(c);
     } else {
-      this.mesh = toonMesh(getChairGeo(), color, { outline: 0.02, mat: bloodMat(toonMat(color), this.blood) });
+      this.mesh = parts.part(getChairGeo(), { outline: 0.02, cast: true, receive: true, blood: this.blood });
       const c1 = w.createCollider(
         RAPIER.ColliderDesc.cuboid(0.25, 0.26, 0.25).setTranslation(0, 0.26, 0).setMass(5).setFriction(0.8).setCollisionGroups(GROUPS.prop),
         this.body,
@@ -175,7 +176,7 @@ export class Prop {
       );
       phys.own(pc, { kind: 'debris', prop: id, piece: i });
       const local = new THREE.Vector3(...d.pos);
-      const pm = toonMesh(boxGeo(d.size), color, { outline: 0.018, mat: bloodMat(toonMat(color), this.blood, local) });
+      const pm = parts.part(boxGeo(d.size, color), { outline: 0.018, cast: true, receive: true, blood: this.blood, bloodOff: local });
       pm.visible = false;
       scene.add(pm);
       this.pieces.push({ body: pb, mesh: pm, interp: new Interp(pb, pm), local });

@@ -27,6 +27,7 @@ import { Sfx } from './fx/audio';
 import { Impact } from './fx/impact';
 import { tuning } from './debug/tuning';
 import { setOutlines } from './render/toon';
+import { parts } from './render/parts';
 import { PAL } from './render/palette';
 import { Sun, Clouds } from './world/sun';
 import { SuperPunch } from './fx/superPunch';
@@ -264,6 +265,7 @@ export class Game {
     this.gfx.renderer.info.autoReset = false;
     // 개발 모드에서만 자동 테스트용으로 노출
     if (import.meta.env.DEV) Object.assign(window, { __game: this, __tuning: tuning });
+    parts.attach(this.gfx.scene);
     await this.gfx.warmup();
     this.brawl.stop(); // 시작은 연습장. 고블린은 예열까지 보이게 뒀다가 치운다
     this.loop.start();
