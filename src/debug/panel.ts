@@ -46,6 +46,8 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   fx.add(f, 'bloodSize', 0.3, 3, 0.05);
   fx.add(f, 'bloodGrow', 0.03, 0.6, 0.01);
   fx.add(f, 'bloodPool', 0, 0.5, 0.01);
+  fx.add(f, 'bloodCorner', 0, 0.15, 0.005);
+  fx.add(f, 'bloodCornerShade', 0, 0.8, 0.01);
   fx.addColor(f, 'bloodColor');
   fx.addColor(f, 'bloodDry');
   fx.add(f, 'quickHitstop');

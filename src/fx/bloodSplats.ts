@@ -14,6 +14,7 @@ const MAX = 370;
 const FADE = 1.2; // 사라지는 데 걸리는 시간(초)
 const RETIRE = 32; // 자리가 모자라면 이만큼 앞의 오래된 자국부터 미리 서서히 지운다(뚝 꺼지지 않게)
 const POOL_PPM = 50; // 웅덩이 그림판 해상도(1m당)
+export const FLOOR_RAMP = 0.06; // 벽 가까운 자국의 거리를 담는 폭(m)
 const SPREAD = 1.5; // 피가 웅덩이로 번지는 시간(초)
 
 const HEAD = /* glsl */ `
@@ -59,7 +60,9 @@ const splatFrag = /* glsl */ `
     if (fade <= 0.0) discard;
     // 이미 웅덩이가 덮은 곳은 모양을 계산할 필요가 없다(수백 개가 한곳에 겹쳐도 느려지지 않게)
     vec2 pool = texture2D(uTex, vPool).rg;
-    if (pool.r > 0.63) discard;
+    // 방 밖(벽 밑)은 웅덩이를 그리지 않으니 건너뛰면 안 된다(벽이 뚫리면 벽 선에서 반듯하게 잘려 보였음)
+    vec2 wall = abs(vPool * 2.0 - 1.0);
+    if (pool.r > 0.63 && max(wall.x, wall.y) < 0.997) discard; // 경계는 4cm 겹쳐 실금이 안 비치게
     float d = bShape(vP / fade, age, vSplat.z);
     // 비스듬히 멀리서 보면 폭이 커져 빈 곳까지 옅게 칠해진다(종이 조각처럼 보임) → 상한
     float fw = min(fwidth(d), 0.04);
@@ -71,9 +74,13 @@ const splatFrag = /* glsl */ `
 `;
 
 // 자국 하나가 주변에 더하는 피의 양. 가운데가 가장 많고 반지름 1.15에서 0. r: 양, g: 양 × 마른 정도
+// a: 벽에 가까운 곳만 자국 모양까지의 거리(벽 모서리에 고인 피 cornerBlood.ts가 읽음). 더하지 않고 최댓값으로 합친다
 const amountFrag = /* glsl */ `
   ${HEAD}
   uniform float uPool;
+  uniform float uGrow;
+  uniform float uHalf;
+  varying vec2 vPool;
   ${BLOOD_SHAPE_GLSL}
   void main() {
     bSEED = floor(vSplat.y + 0.5);
@@ -83,7 +90,15 @@ const amountFrag = /* glsl */ `
     float r = length(vP) * (1.0 + 0.9 * n) / 1.15;
     float m = max(1.0 - r * r, 0.0);
     float a = m * m * k * uPool;
-    gl_FragColor = vec4(a, a * bDryness(age), 0.0, 1.0);
+    float edge = 0.0;
+    vec2 w = abs(vPool * 2.0 - 1.0);
+    if ((1.0 - max(w.x, w.y)) * uHalf < 0.12) {
+      bGrow = uGrow;
+      bMinW = 0.01 / vSplat.w;
+      float fade = 1.0 - clamp((age - ${BLOOD_LIFE.toFixed(1)}) / ${FADE.toFixed(1)}, 0.0, 1.0);
+      if (fade > 0.0) edge = clamp(0.5 - bShape(vP / fade, age, vSplat.z) * vSplat.w * fade / ${FLOOR_RAMP.toFixed(3)}, 0.0, 1.0);
+    }
+    gl_FragColor = vec4(a, a * bDryness(age), 0.0, edge);
   }
 `;
 
@@ -114,10 +129,11 @@ export class BloodSplats {
   private pool: THREE.Mesh;
   private attr: THREE.InstancedBufferAttribute;
   private uniforms;
-  private rt: THREE.WebGLRenderTarget;
+  readonly rt: THREE.WebGLRenderTarget;
   private poolScene = new THREE.Scene();
   private cam = new THREE.Camera();
   private born = new Float32Array(MAX).fill(-1e6);
+  private spots = new Float32Array(MAX * 3); // x, z, 닿는 거리
   private next = 0;
   private time = 0;
   private dirty = true;
@@ -139,7 +155,7 @@ export class BloodSplats {
     geo.setAttribute('aSplat', this.attr);
     const px = Math.ceil(half * 2 * POOL_PPM);
     this.rt = new THREE.WebGLRenderTarget(px, px, {
-      format: THREE.RGFormat,
+      format: THREE.RGBAFormat,
       type: THREE.HalfFloatType, // 많이 쌓이면 1을 넘는다
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -188,6 +204,9 @@ export class BloodSplats {
         blending: THREE.CustomBlending,
         blendSrc: THREE.OneFactor,
         blendDst: THREE.OneFactor,
+        blendEquationAlpha: THREE.MaxEquation,
+        blendSrcAlpha: THREE.OneFactor,
+        blendDstAlpha: THREE.OneFactor,
       }),
       MAX,
     );
@@ -217,6 +236,7 @@ export class BloodSplats {
     this.q.setFromAxisAngle(this.up, yaw).multiply(this.qFlat);
     this.p.set(point.x, 0.007 + (i % 8) * 0.0004, point.z);
     const R = size * 1.2 * tuning.fx.bloodSize;
+    this.spots.set([point.x, point.z, R], i * 3);
     this.s.set(R * 2 * BLOOD_EXT, R * 2 * BLOOD_EXT, 1);
     this.m.compose(this.p, this.q, this.s);
     this.mesh.setMatrixAt(i, this.m);
@@ -224,6 +244,12 @@ export class BloodSplats {
     this.attr.setXYZW(i, 0, Math.floor(rand(0, 1000)), flow, R);
     this.setBorn(i, this.time);
   }
+
+  /** 살아 있는 자국마다 (x, z, 닿는 거리) */
+  each = (cb: (x: number, z: number, reach: number) => void) => {
+    for (let i = 0; i < MAX; i++)
+      if (this.time - this.born[i] < BLOOD_LIFE + FADE) cb(this.spots[i * 3], this.spots[i * 3 + 1], this.spots[i * 3 + 2]);
+  };
 
   private setBorn(i: number, t: number) {
     this.born[i] = t;

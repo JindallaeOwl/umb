@@ -18,6 +18,7 @@ import { CameraFX } from './fx/shake';
 import { Particles } from './fx/particles';
 import { BloodSplats } from './fx/bloodSplats';
 import { WallBlood } from './fx/wallBlood';
+import { CornerBlood } from './fx/cornerBlood';
 import { bloodColor, bloodDry } from './fx/bloodShape';
 import { SmokeFx } from './fx/smokefx';
 import { Decals } from './fx/decals';
@@ -63,6 +64,7 @@ export class Game {
   private smokeFx!: SmokeFx;
   private blood!: BloodSplats;
   private wallBlood!: WallBlood;
+  private cornerBlood!: CornerBlood;
   private decals!: Decals;
   private sfx = new Sfx();
   private impact!: Impact;
@@ -108,6 +110,7 @@ export class Game {
     // 핏방울이 바닥에 떨어지면 하나하나 자국으로 퍼진다(큰 방울일수록 크게)
     this.wallBlood = new WallBlood(ARENA_HALF * 2, WALL_H);
     this.walls.bloodU.uBloodTex.value = this.wallBlood.rt.texture;
+    this.cornerBlood = new CornerBlood(scene, ARENA_HALF, WALL_H, this.wallBlood.rt.texture, this.blood.rt.texture, this.walls.footSolid);
     this.particles = new Particles(
       scene,
       (p, v, size) => {
@@ -580,6 +583,7 @@ export class Game {
     bloodDry.value.set(tuning.fx.bloodDry);
     this.blood.update(f.simDt, this.gfx.renderer);
     this.wallBlood.update(f.simDt, this.gfx.renderer);
+    this.cornerBlood.update(this.blood.each);
     updateSurfaceBlood(f.simDt);
     this.particles.update(f.simDt);
 

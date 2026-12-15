@@ -240,6 +240,8 @@ export const tuning = {
     bloodSize: 1, // 바닥 핏자국 크기 배율
     bloodGrow: 0.22, // 핏자국이 퍼지는 시간(초)
     bloodPool: 0.35, // 바닥 피가 겹칠 때 웅덩이로 번지는 정도 (0이면 튄 자국만)
+    bloodCorner: 0.09, // 벽과 바닥 피가 이어진 모서리를 둥글게 메우는 크기(m, 0이면 끔)
+    bloodCornerShade: 0.05, // 그 안쪽의 어두운 정도
     bloodColor: '#b3141f', // 묻은 피 색
     bloodDry: '#7a0e16', // 마른 피 색(2~16초에 걸쳐 바뀜)
     speedLines: true,

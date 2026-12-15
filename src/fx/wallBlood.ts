@@ -5,7 +5,9 @@ import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, DRIP_TIME, DRY_END, bloodFlow 
 
 // 벽 핏자국: 벽 4면을 한 장의 '피 그림판'(렌더 타깃)에 그려 두고, 벽 셰이더가 조각의 제자리 좌표로 읽어 칠한다.
 // → 조각이 깨져 날아가도 피가 그 조각에 붙은 채 같이 날아가고, 조각 경계·면 밖으로는 절대 삐져나가지 않는다.
-// 그림판에는 색 대신 '경계까지 거리'(R)와 마른 정도(G)를 담는다.
+// 그림판에는 색 대신 '경계까지 거리'(A, 최댓값으로 합침)와 마른 정도(R: 무게 합, G: 무게 × 마른 정도 합)를 담는다.
+// 마른 정도를 무게로 섞어 읽으니 나이가 다른 피가 겹쳐도 경계가 부드럽고, 새 피일수록 무거워 위에 얹힌 것처럼 붉게 보인다
+// (더 마른 쪽을 고르면 새 피 위로 옛 피 모양이 네모난 계단으로 비쳤음).
 // 벽 셰이더가 이 거리로 가장자리를 또렷하게 다시 그리니 그림판 해상도가 낮아도 흐릿하지 않다(글꼴 SDF와 같은 방식).
 // 큰 자국은 카툰식으로 주르륵 흘러내린다(끝이 동그란 줄기 1~3개).
 
@@ -61,7 +63,10 @@ const frag = /* glsl */ `
     vec2 pr = vec2(ca * p.x + sa * p.y, -sa * p.x + ca * p.y) / vB.x;
     float d = bShape(pr, age, vA.z) * vB.x; // m
     d = bDrips(p, d, vB.x, vB.y, age) * max(fade, 0.001);
-    gl_FragColor = vec4(clamp(0.5 - d / ${WB_RAMP.toFixed(3)}, 0.0, 1.0), bDryness(age) * step(d, 0.015), 0.0, 1.0);
+    float dry = bDryness(age);
+    float wet = 1.0 - dry;
+    float w = smoothstep(0.035, -0.06, d) * (0.1 + wet * wet) * step(0.001, fade);
+    gl_FragColor = vec4(w, w * dry, 0.0, clamp(0.5 - d / ${WB_RAMP.toFixed(3)}, 0.0, 1.0));
   }
 `;
 
@@ -96,7 +101,7 @@ export class WallBlood {
     this.width = span;
     this.height = wallH * 4;
     this.rt = new THREE.WebGLRenderTarget(Math.ceil(span * WB_PPM), Math.ceil(this.height * WB_PPM), {
-      type: THREE.UnsignedByteType,
+      type: THREE.HalfFloatType, // 무게를 더해 1을 넘는다
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -121,9 +126,11 @@ export class WallBlood {
       depthTest: false,
       depthWrite: false,
       blending: THREE.CustomBlending,
-      blendEquation: THREE.MaxEquation,
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneFactor,
+      blendEquationAlpha: THREE.MaxEquation,
+      blendSrcAlpha: THREE.OneFactor,
+      blendDstAlpha: THREE.OneFactor,
     });
     this.mesh = new THREE.InstancedMesh(geo, this.mat, MAX);
     this.mesh.frustumCulled = false;
@@ -209,9 +216,9 @@ export class WallBlood {
 export const WALL_BLOOD_FRAG = /* glsl */ `
   float bInA = 0.0, bDryA = 0.0;
   if (vBlood.z > 0.5) {
-    vec2 bl = texture2D(uBloodTex, vBlood.xy).rg;
-    bDryA = bl.g;
-    float bd = (0.5 - bl.r) * ${WB_RAMP.toFixed(3)};
+    vec4 bl = texture2D(uBloodTex, vBlood.xy);
+    bDryA = clamp(bl.g / max(bl.r, 1e-4), 0.0, 1.0);
+    float bd = (0.5 - bl.a) * ${WB_RAMP.toFixed(3)};
     float bfw = max(fwidth(bd), 1e-4);
     bInA = 1.0 - smoothstep(-bfw, bfw, bd);
   }

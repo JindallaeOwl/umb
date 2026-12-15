@@ -100,7 +100,7 @@ function fragBody(pos: string, nrm: string, curved: boolean) {
   float sbInA = 0.0, sbDry = 0.0;
   if (uSbN > 0) {
     bGrow = uSbGrow;
-    float bd = 1e3;
+    float bd = 1e3, wSum = 0.0, wDry = 0.0;
     vec3 sn = normalize(${nrm});
     for (int i = 0; i < ${SB_MAX}; i++) {
       if (i >= uSbN) break;
@@ -125,12 +125,15 @@ function fragBody(pos: string, nrm: string, curved: boolean) {
       vec2 pr = vec2(ca * p.x + sa * p.y, -sa * p.x + ca * p.y) / R;
       float d = bDrips(p, bShape(pr, age, s3.x) * R, R, s3.z, age);
       d *= max(fade, 0.001);
-      if (d < bd) {
-        bd = d;
-        sbDry = bDryness(age);
-      }
-      if (bd < -0.02) break; // 이미 자국 안쪽이면 더 볼 필요 없다
+      bd = min(bd, d);
+      // 나이가 다른 피가 겹치면 부드럽게 섞는다(새 피일수록 무겁게)
+      float dry = bDryness(age);
+      float w = smoothstep(0.035, -0.06, d) * (0.1 + (1.0 - dry) * (1.0 - dry));
+      wSum += w;
+      wDry += w * dry;
+      if (bd < -0.06) break; // 이미 자국 안쪽이면 더 볼 필요 없다
     }
+    sbDry = wDry / max(wSum, 1e-4);
     // 비스듬히 멀리서 보면 폭이 커져 번지므로 상한
     float bfw = min(max(fwidth(bd), 1e-4), 0.01);
     sbInA = 1.0 - smoothstep(-bfw, bfw, bd);

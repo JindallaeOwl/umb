@@ -204,6 +204,7 @@ export class Walls {
   private byWall: Cell[][] = [[], [], [], []];
   private tangents: THREE.Vector3[] = [];
   private bases: THREE.Vector3[] = []; // 벽 중심선(두께 가운데)
+  private foot: { lo: number; hi: number; cell: number }[][] = [[], [], [], []]; // 벽마다 바닥에 닿는 조각과 그 범위
   private inner: number[] = []; // 조각 로컬 z가 방 안쪽이면 +1, 바깥이면 -1
   readonly half: number;
   // 벽 핏자국 그림판(game이 넣어 줌)과 색. 셰이더가 조각의 제자리 좌표로 읽는다
@@ -311,6 +312,12 @@ export class Walls {
           const id = this.cells.length;
           const rest = base.clone().addScaledVector(tangent, cu);
           rest.y = cy;
+          poly.lab.forEach((l, k) => {
+            if (l !== L_FLOOR) return;
+            const a = poly.pts[k][0];
+            const b = poly.pts[(k + 1) % poly.pts.length][0];
+            this.foot[wall].push({ lo: Math.min(a, b), hi: Math.max(a, b), cell: id });
+          });
           const local = poly.pts.map(([u, y]) => [u - cu, y - cy] as V2);
           const rad = Math.max(...local.map(([x, y]) => Math.hypot(x, y)));
 
@@ -621,6 +628,16 @@ export class Walls {
     const s = this.cells[id].state;
     return s === 'intact' || s === 'doomed';
   }
+
+  /** 벽 wall의 u 자리 맨 아래 조각이 제자리에 완전히 붙어 있나 */
+  footSolid = (wall: number, u: number) => {
+    for (const f of this.foot[wall]) {
+      if (u < f.lo || u > f.hi) continue;
+      const c = this.cells[f.cell];
+      return c.state === 'intact' && c.pop < 0;
+    }
+    return false;
+  };
 
   /** 벽을 따라가는 방향(월드) */
   tangent(id: number) {
