@@ -41,6 +41,9 @@ export class Graphics {
     this.setupLights();
 
     this.composer = new EffectComposer(this.renderer, { multisampling: 4 });
+    // MSAA 깊이는 합치지 않는다: 결과를 쓰는 곳이 없는데 프레임마다 두 번씩 돌아 그리는 시간의 30~45%였다(GTX 1060).
+    // 깊이를 읽는 후처리(depthTexture)를 넣게 되면 다시 켤 것
+    this.composer.inputBuffer.resolveDepthBuffer = false;
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const handPass = new RenderPass(this.handScene, this.handCamera);
     handPass.clearPass.setClearFlags(false, true, false);
