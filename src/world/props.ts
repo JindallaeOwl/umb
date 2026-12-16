@@ -8,6 +8,7 @@ import { BloodSlots } from '../fx/surfaceBlood';
 import { rand } from '../core/pool';
 import { PAL } from '../render/palette';
 import { tuning } from '../debug/tuning';
+import { level } from './level';
 
 type PropKind = 'crate' | 'chair';
 
@@ -106,6 +107,7 @@ export class Prop {
   private holdQ = new THREE.Quaternion();
   private relQ = new THREE.Quaternion(); // 잡을 때 플레이어 방향 기준 사물 회전(들고 돌아도 같은 면이 보이게)
   private pieceAge = 0;
+  private outT = 0; // 맵 밖에 있은 시간
   private popT = -1; // 제자리에 '뿅' 다시 나타날 때 크기 튀기는 시간(<0 이면 끝)
   /** 모양(벽 쓸기·자리 확인용, 가운데 기준) */
   readonly shape: RAPIER.Shape;
@@ -354,6 +356,20 @@ export class Prop {
       return;
     }
     if (!this.broken) {
+      // 맵 밖으로 나간 사물은 주울 수 없다 → 잠깐 뒤 뿅 사라지고, 부서졌을 때처럼 제자리에 다시
+      const t = this.body.translation();
+      const out = !this.held && Math.max(Math.abs(t.x), Math.abs(t.z)) > level.half + 0.3;
+      this.outT = out ? this.outT + dt : 0;
+      if (this.outT > 2) {
+        this.outT = 0;
+        this.onPoof?.(this.center(new THREE.Vector3()));
+        if (this.thrown) this.stopThrown();
+        this.broken = true;
+        this.pieceAge = PIECE_LIFE + PIECE_FADE + 0.01;
+        this.body.setEnabled(false);
+        this.mesh.visible = false;
+        return;
+      }
       this.interp.record();
       if (this.thrown) {
         const v = this.body.linvel();
@@ -402,29 +418,9 @@ export class Props {
   readonly list: Prop[] = [];
 
   constructor(phys: Physics, scene: THREE.Scene) {
-    const crate = (x: number, y: number, z: number, yaw = 0) =>
-      this.list.push(new Prop(this.list.length, 'crate', phys, scene, { pos: new THREE.Vector3(x, 0.4 + y * 0.8, z), yaw }));
-    const chair = (x: number, z: number, yaw = 0) =>
-      this.list.push(new Prop(this.list.length, 'chair', phys, scene, { pos: new THREE.Vector3(x, 0, z), yaw }));
-
-    // 상자 더미 3곳
-    crate(-8, 0, -8);
-    crate(-7.1, 0, -8);
-    crate(-7.55, 1, -8);
-    crate(8, 0, -9, 0.3);
-    crate(8.9, 0, -8.7, 0.1);
-    crate(8.45, 1, -8.85, 0.2);
-    crate(-9.5, 0, 3);
-    crate(-9.5, 1, 3, 0.4);
-    // 낱개 상자
-    crate(2.5, 0, -8, 0.5);
-    crate(-2.8, 0, -9.5, 0.2);
-    crate(9.5, 0, 4, 0.7);
-    // 의자
-    chair(-3.5, -4.5, 0.4);
-    chair(3.8, -3.8, -0.6);
-    chair(0.5, -7, 2.8);
-    chair(7, 1.5, 1.2);
+    for (const [x, floor, z, yaw = 0] of level.crates)
+      this.list.push(new Prop(this.list.length, 'crate', phys, scene, { pos: new THREE.Vector3(x, 0.4 + floor * 0.8, z), yaw }));
+    for (const [x, z, yaw] of level.chairs) this.list.push(new Prop(this.list.length, 'chair', phys, scene, { pos: new THREE.Vector3(x, 0, z), yaw }));
   }
 
   get(id: number) {

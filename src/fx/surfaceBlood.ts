@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shadeLitOnly } from '../render/toon';
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
 import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, bloodColor, bloodDry, bloodFlow } from './bloodShape';
@@ -191,6 +192,7 @@ export function bloodMat(base: THREE.MeshToonMaterial, slots: BloodSlots, offset
   const u = { ...bloodUniforms(slots), uSbOff: { value: offset ? offset.clone() : new THREE.Vector3() } };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
+    shadeLitOnly(sh);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\n' + VERT_HEAD)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_BODY);

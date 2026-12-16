@@ -22,6 +22,7 @@ export const GROUPS = {
   static: groups(G.STATIC, 0xffff),
   wall: groups(G.WALL, 0xffff),
   decor: groups(G.DECOR, 0xffff),
+  guard: groups(G.STATIC, G.PLAYER), // 플레이어만 막는 투명 벽
   player: groups(G.PLAYER, SOLID | G.DUMMY | G.PROP),
   dummy: groups(G.DUMMY, SOLID | G.DUMMY | G.PLAYER | G.PROP | G.RAGDOLL),
   dummyHeld: groups(G.DUMMY, SOLID | G.PROP | G.RAGDOLL),
@@ -39,8 +40,15 @@ export const GROUPS = {
   debris: groups(G.DEBRIS, SOLID | G.PROP | G.RAGDOLL | G.DEBRIS),
 };
 
+/** 안 부서지는 상자의 겉모습: 색, 아래 띠 색, 자국이 시작되는 높이 */
+export interface StaticLook {
+  color: number;
+  band?: number;
+  y0?: number;
+}
+
 export type Owner =
-  | { kind: 'static'; pillar?: number } // pillar: 피가 묻는 기둥 번호
+  | { kind: 'static'; pillar?: number; look?: StaticLook } // pillar: 피가 묻는 기둥 번호, look: 자국이 남는 면(없으면 안 보이는 벽)
   | { kind: 'wall'; id: number } // 부서지는 벽 패널
   | { kind: 'player' }
   | { kind: 'dummy'; id: number }

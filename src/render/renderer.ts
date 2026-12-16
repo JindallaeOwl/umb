@@ -4,6 +4,7 @@ import { setToonRamp } from './toon';
 import { tuning } from '../debug/tuning';
 import { PAL } from './palette';
 import { SUN_DIR } from '../world/sun';
+import { level } from '../world/level';
 import { PostFX } from './post';
 
 const MAX_PIXEL_RATIO = 1.5;
@@ -93,10 +94,8 @@ export class Graphics {
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     const s = sun.shadow.camera;
-    s.left = -15;
-    s.right = 15;
-    s.top = 15;
-    s.bottom = -15;
+    s.left = s.bottom = -level.shadow;
+    s.right = s.top = level.shadow;
     s.near = 1;
     s.far = 45;
     sun.shadow.bias = -0.001;

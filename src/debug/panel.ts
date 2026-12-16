@@ -1,6 +1,7 @@
 import GUI from 'lil-gui';
 import { PASTEL, setPalette } from '../render/palette';
 import { tuning } from './tuning';
+import { switchLevel, setZoneKind, zoneKind, ZONE_KINDS } from '../world/level';
 
 export interface Stats {
   fps: number;
@@ -22,6 +23,10 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   st.add(stats, 'bodies').listen().disable();
   st.add(stats, 'pixelRatio').listen().disable();
   gui.add(tuning.fx, 'timeScale', 0.05, 1, 0.05).name('timeScale (T)').listen();
+
+  const zn = gui.addFolder('zone');
+  zn.add({ go: switchLevel }, 'go').name('연습장 ↔ 시험용 구역 (Z)');
+  zn.add({ kind: zoneKind }, 'kind', [...ZONE_KINDS]).name('건물 재질').onChange(setZoneKind);
 
   const lk = gui.addFolder('look');
   const L = tuning.look;

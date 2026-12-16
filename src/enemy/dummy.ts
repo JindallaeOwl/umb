@@ -10,6 +10,7 @@ import { patchOutfit } from './outfit';
 import { tuning } from '../debug/tuning';
 import { clamp, damp, rand } from '../core/pool';
 import { ARENA_HALF } from '../world/arena';
+import { clearOfWalls } from '../world/level';
 
 // carried: 쓰러져 기절한 채 멱살 잡혀 축 늘어진 상태(래그돌, 몸통만 손에 고정)
 export type DummyState = 'idle' | 'stunned' | 'grabbed' | 'carried' | 'flying' | 'ragdoll' | 'recovering';
@@ -1051,8 +1052,7 @@ export class Dummy {
   private recover() {
     const pelvis = this.parts[PELVIS].body.translation();
     const lim = ARENA_HALF - 0.6;
-    const cx = clamp(pelvis.x, -lim, lim);
-    const cz = clamp(pelvis.z, -lim, lim);
+    const { x: cx, z: cz } = clearOfWalls({ x: clamp(pelvis.x, -lim, lim), z: clamp(pelvis.z, -lim, lim) }, this.capR + 0.05);
     this.capsule.setEnabled(true);
     this.capsule.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
     this.capsule.setTranslation({ x: cx, y: this.centerY + 0.02, z: cz }, true);

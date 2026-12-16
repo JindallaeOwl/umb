@@ -3,11 +3,12 @@ import { RAPIER, GROUPS, type Physics } from '../physics/world';
 import type { Input } from '../core/input';
 import { tuning } from '../debug/tuning';
 import { clamp } from '../core/pool';
+import { level } from '../world/level';
 
 const HALF_HEIGHT = 0.55;
 const RADIUS = 0.35;
 const EYE = 0.7; // 캡슐 중심에서 눈까지
-const START = new THREE.Vector3(0, HALF_HEIGHT + RADIUS + 0.02, 8);
+const START = new THREE.Vector3(level.start[0], HALF_HEIGHT + RADIUS + 0.02, level.start[1]);
 
 export class Player {
   readonly body: RAPIER.RigidBody;

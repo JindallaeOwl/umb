@@ -6,8 +6,9 @@ import { Graphics } from './render/renderer';
 import { Physics, RAPIER, G, groups, type Owner } from './physics/world';
 import { buildArena, ARENA_HALF, pillarBlood, PILLAR_BASE, PILLAR_BASE_H } from './world/arena';
 import { updateSurfaceBlood } from './fx/surfaceBlood';
-import { Walls, WALL_COLOR, BAND_COLOR, WALL_T, WALL_H } from './world/walls';
-import { PRACTICE_FREE, PRACTICE_WALLS, roomWalls, WALL_KINDS, type WallSpec } from './world/wallKinds';
+import { Walls, WALL_T } from './world/walls';
+import { level, switchLevel, LEVEL_BAND } from './world/level';
+import { WALL_KINDS, type WallSpec } from './world/wallKinds';
 import type { WallFrame } from './world/wallShared';
 import { Props, type Prop } from './world/props';
 import { Field } from './world/field';
@@ -30,7 +31,6 @@ import { Impact } from './fx/impact';
 import { tuning } from './debug/tuning';
 import { setOutlines } from './render/toon';
 import { parts } from './render/parts';
-import { PAL } from './render/palette';
 import { Sun, Clouds } from './world/sun';
 import { SuperPunch } from './fx/superPunch';
 import { createPanel, type Stats } from './debug/panel';
@@ -99,15 +99,16 @@ export class Game {
     const scene = this.gfx.scene;
 
     buildArena(scene, this.phys);
-    this.field = new Field(scene, ARENA_HALF + WALL_T);
+    this.field = new Field(scene, level.half + level.rim);
     this.sun = new Sun(scene);
     this.clouds = new Clouds(scene);
-    this.walls = new Walls(this.phys, scene, [...roomWalls(ARENA_HALF, WALL_H, PRACTICE_WALLS), ...PRACTICE_FREE]);
+    this.walls = new Walls(this.phys, scene, level.walls);
     this.props = new Props(this.phys, scene);
+    const home = (i: number) => new THREE.Vector3(level.dummies[i][0], 0, level.dummies[i][1]);
     this.practice = [
-      new Dummy(0, DUMMY_TYPES.human, this.phys, scene, new THREE.Vector3(-3, 0, 0)),
-      new Dummy(1, DUMMY_TYPES.orc, this.phys, scene, new THREE.Vector3(0, 0, -2)),
-      new Dummy(2, DUMMY_TYPES.goblin, this.phys, scene, new THREE.Vector3(3, 0, 0)),
+      new Dummy(0, DUMMY_TYPES.human, this.phys, scene, home(0)),
+      new Dummy(1, DUMMY_TYPES.orc, this.phys, scene, home(1)),
+      new Dummy(2, DUMMY_TYPES.goblin, this.phys, scene, home(2)),
     ];
     this.player = new Player(this.phys);
     this.player.onDash = () => this.sfx.dash();
@@ -274,6 +275,7 @@ export class Game {
       if (code === 'Backquote') panel.toggle();
       if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(테스트용: 캔 없이 바로)
       if (import.meta.env.DEV && code === 'KeyG') this.toggleFight(); // 연습장 ↔ 고블린 싸움
+      if (import.meta.env.DEV && code === 'KeyZ') switchLevel(); // 연습장 ↔ 시험용 구역
       if (import.meta.env.DEV && code === 'KeyT') tuning.fx.timeScale = tuning.fx.timeScale < 1 ? 1 : 0.2; // 느리게 보기
     });
 
@@ -363,7 +365,7 @@ export class Game {
     this.player.reset();
     this.props.reset();
     this.walls.reset();
-    this.walls.frames.forEach((f, w) => f.back && this.walls.show(w, !this.brawl.on)); // 홀로 선 시험용 벽은 싸움에서 치운다(고블린이 아직 벽을 돌아가지 못한다)
+    if (level.name === 'practice') this.walls.frames.forEach((f, w) => f.back && this.walls.show(w, !this.brawl.on)); // 홀로 선 시험용 벽은 싸움에서 치운다(고블린이 아직 벽을 돌아가지 못한다)
     for (const d of this.practice) this.brawl.on ? d.park() : d.reset();
     this.superPunch.reset();
     this.particles.clear();
@@ -598,7 +600,7 @@ export class Game {
 
   // 자국을 맞은 면에 딱 붙인다. 면 폭에 맞춰 크기·위치를 줄이고, 면 밖(기둥 모서리 너머·받침)은 잘라 낸다.
   // 벽·모서리 기둥의 아래 띠는 1cm 튀어나와 있어서 띠에 걸치면 그만큼 앞으로 낸다(안 그러면 각도에 따라 가려진다)
-  private placeDent(col: { translation(): { x: number; y: number; z: number }; shape: unknown }, wall: WallFrame | null, isFloor: boolean, dia: number) {
+  private placeDent(col: RAPIER.Collider, wall: WallFrame | null, isFloor: boolean, dia: number) {
     const isWall = wall !== null;
     if (isFloor) {
       const inRoom = Math.abs(_pt.x) < ARENA_HALF + 1 && Math.abs(_pt.z) < ARENA_HALF + 1;
@@ -609,7 +611,9 @@ export class Game {
     }
     const t = isWall ? { x: wall.def.x, y: wall.h / 2, z: wall.def.z } : { ...col.translation() };
     const spec = wall && WALL_KINDS[wall.def.kind];
-    if (!isWall && Math.max(Math.abs(t.x), Math.abs(t.z)) > ARENA_HALF + 2) return; // 마당 끝 투명 벽
+    const own = this.phys.ownerOf(col.handle);
+    const look = own?.kind === 'static' ? own.look : undefined;
+    if (!isWall && !look) return; // 들판 끝 투명 벽
     // 벽 조각은 볼록 껍질이라 크기가 없다 → 벽 정의에서(면 = 중심선 + 두께/2)
     const he = isWall ? _wallHe : (col.shape as { halfExtents?: { x: number; y: number; z: number } }).halfExtents;
     if (!he) return;
@@ -620,24 +624,23 @@ export class Game {
       if ((wall.def.along === 'x') !== (ax === 'z')) return; // 벽의 좁은 옆면에는 자국을 안 낸다
       _wallHe.x = _wallHe.z = spec!.thick / 2;
     }
-    const corner = !isWall && Math.max(Math.abs(t.x), Math.abs(t.z)) > ARENA_HALF;
     // 면 범위(가로 lo~hi, 세로 y0~y1)
     const lo = isWall ? t[tx] - wall.half : t[tx] - he[tx];
     const hi = isWall ? t[tx] + wall.half : t[tx] + he[tx];
-    const y0 = isWall || corner ? 0 : 0.4; // 방 안 기둥은 받침 위부터
+    const y0 = isWall ? 0 : t.y - he.y + (look!.y0 ?? 0); // 받침이 있는 기둥은 받침 위부터
     const y1 = isWall ? wall.h : t.y + he.y;
-    dia = Math.min(dia, (hi - lo) * 0.85);
+    dia = Math.min(dia, (hi - lo) * 0.85, (y1 - y0) * 0.9);
     const m = dia * 0.55; // 둘레 돌 조각까지의 반지름
     _pt[tx] = lo + m < hi - m ? clamp(_pt[tx], lo + m, hi - m) : (lo + hi) / 2;
-    _pt.y = clamp(_pt.y, y0 + dia * 0.5, y1 - m);
-    const onBand = corner && _pt.y - m < 1.1; // 모서리 기둥 띠만 1cm 튀어나와 있다(벽 조각 띠는 같은 면)
+    _pt.y = Math.max(y0 + dia * 0.5, Math.min(_pt.y, y1 - m));
+    const onBand = look?.band !== undefined && _pt.y - m < LEVEL_BAND; // 모서리 기둥 띠만 1cm 튀어나와 있다(벽 조각 띠는 같은 면)
     _pt[ax] = t[ax] + sg * (he[ax] + (onBand ? 0.01 : 0));
     _clipLo.set(-1e4, y0, -1e4);
     _clipHi.set(1e4, y1, 1e4);
     _clipLo[tx] = lo;
     _clipHi[tx] = hi;
     _n.set(0, 0, 0)[ax] = sg; // 면에 똑바로
-    const color = spec ? (_pt.y < 1.1 ? spec.band : spec.color) : corner ? (_pt.y < 1.1 ? BAND_COLOR : WALL_COLOR) : PAL.pillar;
+    const color = spec ? (_pt.y < LEVEL_BAND ? spec.band : spec.color) : _pt.y < LEVEL_BAND ? (look!.band ?? look!.color) : look!.color;
     this.decals.dent(_pt, _n, dia, color, _clipLo, _clipHi);
   }
 

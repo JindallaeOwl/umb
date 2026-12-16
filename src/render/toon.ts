@@ -34,8 +34,31 @@ export function toonMat(color: number): THREE.MeshToonMaterial {
 // 여러 색을 한 메시로 합칠 때(드로우콜 절약) 쓰는 버텍스 컬러 재질
 let vertexMat: THREE.MeshToonMaterial | null = null;
 export function toonVertexMat(): THREE.MeshToonMaterial {
-  if (!vertexMat) vertexMat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap, vertexColors: true });
+  if (!vertexMat) {
+    vertexMat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap, vertexColors: true });
+    vertexMat.onBeforeCompile = shadeLitOnly;
+    vertexMat.customProgramCacheKey = () => 'litOnly';
+  }
   return vertexMat;
+}
+
+/** 해를 등진 면은 그림자를 받지 않는다(어차피 직사광이 없다. 받으면 자기 그림자가 점박이로 비친다) */
+export function shadeLitOnly(sh: { fragmentShader: string }) {
+  sh.fragmentShader = sh.fragmentShader.replace(
+    '#include <lights_fragment_begin>',
+    THREE.ShaderChunk.lights_fragment_begin.replace(/directLight\.visible && receiveShadow/g, 'directLight.visible && receiveShadow && dot(geometryNormal, directLight.direction) > 0.0'),
+  );
+}
+
+/** 바닥에 선 큰 고정물의 그림자: 12cm 해 쪽으로 당겨 그린다. 그대로 두면 깊이 보정 때문에 발치에 밝은 틈이 남는다 */
+export function groundShadow(mesh: THREE.Mesh) {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position.z += projectionMatrix[2][2] * 0.12;');
+  };
+  m.customProgramCacheKey = () => 'groundShadow';
+  mesh.customDepthMaterial = m;
+  return mesh;
 }
 
 // 지오메트리 하나에 단색 버텍스 컬러를 칠한다
