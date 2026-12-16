@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { tuning } from '../debug/tuning';
-import { WB_RAMP, WallBlood } from './wallBlood';
+import { WB_RAMP, WallBlood, type FaceRect } from './wallBlood';
+import { faceDepth, type WallFrame } from '../world/wallShared';
 import { SB_MAX, type BloodSlots } from './surfaceBlood';
 import { FLOOR_RAMP } from './bloodSplats';
 import { bloodColor, bloodDry } from './bloodShape';
 
 // 벽과 바닥이 만나는 모서리에 고인 피: 벽 피와 바닥 피가 이어진 자리에서만 구석을 둥글게 메운다.
 // 모서리를 1m 안팎 칸으로 나누고, 근처에 바닥 피가 있는 칸만 인스턴스로 그린다(없으면 드로우콜 0).
-// 방 벽 네 면과 기둥 받침 두 개가 같은 방식을 쓴다(읽는 그림판만 다름).
+// 벽(양쪽 면)과 기둥 받침 두 개가 같은 방식을 쓴다(읽는 그림판만 다름).
 // 얼마나 둥글게 메울지는 꼭짓점 셰이더가 벽 피 그림판과 바닥 피 그림판을 읽어 정한다(둘 다 피가 있는 곳만, 끝으로 갈수록 가늘게).
 // 윤곽은 벽 피가 내려온 자리와 바닥 피가 올라온 자리를 이어서 만든다(일자로 채우면 벽과 바닥에서 동떨어져 보였음).
 // 오목한 가운데로 갈수록 은은하게 어두워지고 양 끝 색은 벽·바닥 피와 똑같다. 밝은 반짝임은 분홍 얼룩처럼 보여 쓰지 않는다
@@ -224,16 +225,22 @@ export class CornerBlood {
   }
 }
 
-/** 방 벽 네 면의 아래 모서리(walls.ts의 벽 순서·방향과 같게) */
-export function wallEdges(half: number, solid: (wall: number, u: number) => boolean): Edge[] {
-  const V = (x: number, y: number) => new THREE.Vector2(x, y);
-  const defs = [
-    [V(-half, -half), V(0, 1), V(1, 0)],
-    [V(-half, half), V(0, -1), V(1, 0)],
-    [V(-half, -half), V(1, 0), V(0, 1)],
-    [V(half, -half), V(-1, 0), V(0, 1)],
-  ];
-  return defs.map(([start, n, t], w) => ({ start, n, t, len: half * 2, u0: 0, v0: w / 4, solid: (s) => solid(w, s - half) }));
+/** 벽마다 피가 묻는 면의 아래 모서리. solid(벽 번호, u, 앞 1·뒤 -1) */
+export function wallEdges(frames: readonly WallFrame[], width: number, height: number, solid: (wall: number, u: number, side: number) => boolean): Edge[] {
+  return frames.flatMap((f, w) =>
+    [1, -1].flatMap((side): Edge[] => {
+      const r = side > 0 ? f.front : f.back;
+      if (!r) return [];
+      const at = f.base.clone().addScaledVector(f.normal, faceDepth(f, side)).addScaledVector(f.tangent, -f.half);
+      return [{
+        start: new THREE.Vector2(at.x, at.z),
+        n: new THREE.Vector2(f.normal.x, f.normal.z).multiplyScalar(side),
+        t: new THREE.Vector2(f.tangent.x, f.tangent.z),
+        len: f.def.len, u0: r.u / width, v0: r.v / height,
+        solid: (s) => solid(w, s - f.half, side),
+      }];
+    }),
+  );
 }
 
 const FACE_GAP = 0.9; // 그림판에서 받침 면 사이를 띄우는 거리(m). 옆면으로 번져 보이지 않게
@@ -246,6 +253,7 @@ export class PillarCorners {
   private sheet: WallBlood;
   private corner: CornerBlood;
   private pitch: number;
+  private rows: FaceRect[];
 
   constructor(
     scene: THREE.Scene,
@@ -257,7 +265,8 @@ export class PillarCorners {
     const w = bases[0].z * 2;
     this.pitch = w + FACE_GAP;
     const span = this.pitch * 4;
-    this.sheet = new WallBlood(span, baseH, bases.length);
+    this.sheet = new WallBlood(span, baseH * bases.length);
+    this.rows = bases.map((_, p) => ({ u: 0, v: p * baseH, len: span, h: baseH }));
     const edges: Edge[] = [];
     bases.forEach((b, p) => {
       for (let f = 0; f < 4; f++) {
@@ -281,7 +290,7 @@ export class PillarCorners {
     let f = 0;
     for (let k = 1; k < 4; k++) if (faceN(k).x * n.x + faceN(k).y * n.z > faceN(f).x * n.x + faceN(f).y * n.z) f = k;
     const u = dx * faceN(f).y - dz * faceN(f).x + b.z; // 면 시작부터
-    this.sheet.put(i, p, f * this.pitch + FACE_GAP / 2 + u - this.sheet.span / 2, at.y, s);
+    this.sheet.put(i, this.rows[p], f * this.pitch + FACE_GAP / 2 + u, at.y, s);
   }
 
   update(dt: number, renderer: THREE.WebGLRenderer, each: Parameters<CornerBlood['update']>[0]) {

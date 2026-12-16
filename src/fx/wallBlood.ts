@@ -3,7 +3,7 @@ import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
 import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, DRIP_TIME, DRY_END, bloodFlow } from './bloodShape';
 
-// 벽 핏자국: 벽 4면을 한 장의 '피 그림판'(렌더 타깃)에 그려 두고, 벽 셰이더가 조각의 제자리 좌표로 읽어 칠한다.
+// 벽 핏자국: 벽 면 전부를 한 장의 '피 그림판'(렌더 타깃)에 그려 두고, 벽 셰이더가 조각의 제자리 좌표로 읽어 칠한다.
 // → 조각이 깨져 날아가도 피가 그 조각에 붙은 채 같이 날아가고, 조각 경계·면 밖으로는 절대 삐져나가지 않는다.
 // 그림판에는 색 대신 '경계까지 거리'(A, 최댓값으로 합침)와 마른 정도(R: 무게 합, G: 무게 × 마른 정도 합)를 담는다.
 // 마른 정도를 무게로 섞어 읽으니 나이가 다른 피가 겹쳐도 경계가 부드럽고, 새 피일수록 무거워 위에 얹힌 것처럼 붉게 보인다
@@ -18,12 +18,12 @@ export const WB_RAMP = 0.03; // 거리를 담는 폭(m): 경계 앞뒤 1.5cm
 
 const vert = /* glsl */ `
   attribute vec4 aA; // x: 태어난 시간, y: 씨앗, z: 속도(bloodFlow), w: 쏠림 각도
-  attribute vec4 aB; // x: 반지름(m), y: 흘러내림 최대 길이(m), z: 이 벽 줄 아래 끝(m), w: 위 끝
-  attribute vec2 aC; // 중심(그림판 좌표, m)
+  attribute vec4 aB; // x: 반지름(m), y: 흘러내림 최대 길이(m), z: 이 면의 아래 끝(m), w: 위 끝
+  attribute vec4 aC; // 중심(그림판 좌표, m), 이 면의 왼쪽·오른쪽 끝
   varying vec2 vP; // 중심 기준 위치(m)
   varying vec4 vA;
   varying vec4 vB;
-  varying float vY;
+  varying vec4 vW;
   void main() {
     vA = aA;
     vB = aB;
@@ -32,8 +32,8 @@ const vert = /* glsl */ `
     vec2 lo = vec2(-${BLOOD_EXT.toFixed(2)} * R, -${BLOOD_EXT.toFixed(2)} * R - aB.y);
     vec2 hi = vec2(${BLOOD_EXT.toFixed(2)} * R, ${BLOOD_EXT.toFixed(2)} * R);
     vP = mix(lo, hi, position.xy + 0.5);
-    vec2 w = aC + vP;
-    vY = w.y;
+    vec2 w = aC.xy + vP;
+    vW = vec4(w, aC.zw);
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 0.0, 1.0);
   }
 `;
@@ -44,13 +44,13 @@ const frag = /* glsl */ `
   varying vec2 vP;
   varying vec4 vA;
   varying vec4 vB;
-  varying float vY;
+  varying vec4 vW;
 
   ${BLOOD_SHAPE_GLSL}
 
   void main() {
-    // 다른 벽 줄로 넘어가지 않게(바닥 아래로 흘러내린 줄기 등)
-    if (vY < vB.z || vY > vB.w) discard;
+    // 옆 벽 면으로 넘어가지 않게(바닥 아래로 흘러내린 줄기 등)
+    if (vW.y < vB.z || vW.y > vB.w || vW.x < vW.z || vW.x > vW.w) discard;
     bSEED = floor(vA.y + 0.5);
     bGrow = uGrow;
     bMinW = 0.0045 / vB.x; // 그림판 한 칸보다 가늘면 끊겨 보인다
@@ -72,13 +72,18 @@ const frag = /* glsl */ `
 
 interface Splat {
   born: number;
-  wall: number;
+}
+
+/** 그림판에서 벽 면 하나가 차지하는 자리(m) */
+export interface FaceRect {
+  u: number;
+  v: number;
+  len: number;
+  h: number;
 }
 
 export class WallBlood {
   readonly rt: THREE.WebGLRenderTarget;
-  readonly width: number; // 그림판 크기(m)
-  readonly height: number;
   private scene = new THREE.Scene();
   private cam: THREE.OrthographicCamera;
   private mesh: THREE.InstancedMesh;
@@ -93,15 +98,12 @@ export class WallBlood {
   private dryT = 0;
   private compiled = false;
 
-  /** span = 벽 한 면의 길이(m), wallH = 벽 높이(m). 그림판은 rows면을 위아래로 쌓는다 */
+  /** 그림판 크기(m) */
   constructor(
-    readonly span: number,
-    readonly wallH: number,
-    rows = 4,
+    readonly width: number,
+    readonly height: number,
   ) {
-    this.width = span;
-    this.height = wallH * rows;
-    this.rt = new THREE.WebGLRenderTarget(Math.ceil(span * WB_PPM), Math.ceil(this.height * WB_PPM), {
+    this.rt = new THREE.WebGLRenderTarget(Math.ceil(width * WB_PPM), Math.ceil(this.height * WB_PPM), {
       type: THREE.HalfFloatType, // 무게를 더해 1을 넘는다
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
@@ -114,7 +116,7 @@ export class WallBlood {
     const geo = new THREE.PlaneGeometry(1, 1);
     this.a = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
     this.b = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
-    this.c = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 2), 2);
+    this.c = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
     for (const at of [this.a, this.b, this.c]) at.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aA', this.a);
     geo.setAttribute('aB', this.b);
@@ -137,14 +139,14 @@ export class WallBlood {
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
     this.scene.add(this.mesh);
-    for (let i = 0; i < MAX; i++) this.list.push({ born: -1e6, wall: -1 });
+    for (let i = 0; i < MAX; i++) this.list.push({ born: -1e6 });
   }
 
   /**
-   * 벽에 핏자국. wall = 벽 번호, u = 벽을 따라가는 좌표(가운데 0, m), y = 높이(m), size = 반지름 대략(m),
+   * 벽에 핏자국. face = 벽 면, u = 그 면의 시작부터 벽을 따라간 거리(m), y = 높이(m), size = 반지름 대략(m),
    * du·dv = 벽면 위로 날아가던 속도(가로, 세로), into = 벽에 수직으로 부딪힌 속도
    */
-  add(wall: number, u: number, y: number, size: number, du: number, dv: number, into: number) {
+  add(face: FaceRect, u: number, y: number, size: number, du: number, dv: number, into: number) {
     const i = this.next;
     this.next = (this.next + 1) % MAX;
     const R = size * 1.2 * tuning.fx.bloodSize;
@@ -152,17 +154,16 @@ export class WallBlood {
     const ang = hs > 0.3 ? Math.atan2(dv, du) : rand(0, Math.PI * 2);
     // 큰 자국일수록 흘러내린다(작은 방울은 그대로)
     const drip = R > 0.09 ? rand(0.25, 0.75) * Math.min(1, (R - 0.09) / 0.12 + 0.4) : 0;
-    this.put(i, wall, u, y, { R, drip, ang, flow: bloodFlow(hs, into), seed: Math.floor(rand(0, 1000)) });
+    this.put(i, face, u, y, { R, drip, ang, flow: bloodFlow(hs, into), seed: Math.floor(rand(0, 1000)) });
   }
 
   /** i번 자리에 모양까지 정해서 찍는다(R 반지름, drip 흘러내림 길이, ang 쏠림 각도) */
-  put(i: number, wall: number, u: number, y: number, s: { R: number; drip: number; ang: number; flow: number; seed: number }) {
+  put(i: number, face: FaceRect, u: number, y: number, s: { R: number; drip: number; ang: number; flow: number; seed: number }) {
     this.a.setXYZW(i, this.time, s.seed, s.flow, s.ang);
-    this.b.setXYZW(i, s.R, s.drip, wall * this.wallH, (wall + 1) * this.wallH);
-    this.c.setXY(i, u + this.span / 2, wall * this.wallH + y);
+    this.b.setXYZW(i, s.R, s.drip, face.v, face.v + face.h);
+    this.c.setXYZW(i, face.u + u, face.v + y, face.u, face.u + face.len);
     this.a.needsUpdate = this.b.needsUpdate = this.c.needsUpdate = true;
     this.list[i].born = this.time;
-    this.list[i].wall = wall;
     if (i + 1 > this.mesh.count) this.mesh.count = i + 1;
     this.dirty = true;
   }
@@ -226,7 +227,7 @@ export class WallBlood {
   }
 }
 
-// 벽 셰이더에 끼우는 조각: 그림판을 읽어 피를 칠한다(vBlood.xy = 그림판 uv, vBlood.z = 방 안쪽 면이면 1)
+// 벽 셰이더에 끼우는 조각: 그림판을 읽어 피를 칠한다(vBlood.xy = 그림판 uv, vBlood.z = 피가 묻는 겉면이면 1 이상)
 // 바닥 핏자국처럼 조명을 받지 않은 색으로 덮는다(벽 그늘의 차가운 빛을 받으면 검붉게 탁해졌음)
 export const WALL_BLOOD_FRAG = /* glsl */ `
   float bInA = 0.0, bDryA = 0.0;

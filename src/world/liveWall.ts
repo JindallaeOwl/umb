@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { RAPIER, GROUPS, G, groups, type Physics, type Owner } from '../physics/world';
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
-import { WALL_H, BAND_H, TEX_W, PLANK_W, SURF, NO_SHADOW, clip, centroid, wallMeshes, type Poly, type V2, type BloodU } from './wallShared';
+import { WALL_H, BAND_H, TEX_W, PLANK_W, SURF, NO_SHADOW, clip, centroid, wallMeshes, fit, type Poly, type V2, type BloodU, type WallFrame } from './wallShared';
 import type { WallSpec } from './wallKinds';
+import type { FaceRect } from '../fx/wallBlood';
 import { PAL } from '../render/palette';
 
-// 맞은 순간에 쪼개지는 벽(시험판, 정면 벽 하나). 평소엔 판 한 장이고, 뚫릴 때 맞은 점을 중심으로 그 자리에서 쪼갠다.
+// 맞은 순간에 쪼개지는 벽. 평소엔 판 한 장이고, 뚫릴 때 맞은 점을 중심으로 그 자리에서 쪼갠다.
 // - 쪼개기: 벽은 두께가 일정한 판이라 평면 도형(보로노이)만 나눈다. 씨앗을 맞은 자리에 촘촘히, 바깥으로 갈수록 성기게 뿌려
 //   가운데는 잘게 터지고 바깥은 크게 깨진다. 작은 조각은 두께 방향으로도 나눈다(안 그러면 1m짜리 막대가 된다)
 // - 작은 조각은 직접 계산(중력 + 바닥 튕김), 큰 조각만 물리 강체
@@ -134,8 +135,16 @@ export class LiveWall {
   private holes: Hole[] = [];
   private body: RAPIER.RigidBody;
   private quat: THREE.Quaternion;
+  private base: THREE.Vector3;
+  readonly normal: THREE.Vector3; // 앞면이 보는 쪽
+  readonly tangent: THREE.Vector3;
   private zAxis: THREE.Vector3;
   private inSign: number;
+  private half: number; // 길이 절반
+  private H: number; // 높이
+  private end: number; // 양 끝 변의 꼬리표(기둥에 붙었나, 그냥 끝인가)
+  private pw: number; // 널빤지 폭
+  private meshes: THREE.Object3D[];
   private now = 0;
   private data: Float32Array;
   private tex: THREE.DataTexture;
@@ -168,15 +177,16 @@ export class LiveWall {
   constructor(
     private phys: Physics,
     scene: THREE.Scene,
-    private half: number,
-    private wall: number, // 핏자국 그림판에서 몇 번째 벽인가
-    private base: THREE.Vector3,
-    readonly normal: THREE.Vector3, // 방 안쪽
-    readonly tangent: THREE.Vector3,
+    wall: number, // 몇 번째 벽인가
+    private frame: WallFrame,
+    private sheet: { w: number; h: number }, // 핏자국 그림판 크기(m)
     bloodU: BloodU,
     readonly spec: WallSpec,
   ) {
     this.wood = spec.kind === 'wood';
+    ({ base: this.base, normal: this.normal, tangent: this.tangent, zAxis: this.zAxis, inSign: this.inSign, half: this.half, h: this.H } = frame);
+    this.end = frame.def.posts ? L_END : L_TOP;
+    this.pw = fit(frame.def.len, PLANK_W);
     this.T = spec.thick;
     this.T2 = spec.thick / 2;
     this.big = this.wood ? 0.62 : BIG;
@@ -186,10 +196,8 @@ export class LiveWall {
     this.cCore = this.wood ? new THREE.Color(PAL.woodCore) : new THREE.Color(spec.color).lerp(new THREE.Color(0xfbf1de), 0.6);
     // 널빤지는 한 장씩 색이 조금 다르다
     for (let i = 0; i < 64; i++) this.tones.push(this.cWall.clone().multiplyScalar([1, 0.9, 1.06, 0.95][(i * 7 + (i >> 2)) % 4]));
-    this.zAxis = new THREE.Vector3().crossVectors(tangent, UP);
-    this.inSign = this.zAxis.dot(normal) > 0 ? 1 : -1;
-    this.quat = new THREE.Quaternion().setFromRotationMatrix(_m.makeBasis(tangent, UP, this.zAxis));
-    this.body = phys.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(base.x, 0, base.z).setRotation(this.quat));
+    this.quat = new THREE.Quaternion().setFromRotationMatrix(_m.makeBasis(this.tangent, UP, this.zAxis));
+    this.body = phys.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(this.base.x, 0, this.base.z).setRotation(this.quat));
 
     const rows = Math.ceil((MAX_PIECES * 2) / TEX_W);
     this.data = new Float32Array(TEX_W * rows * 4);
@@ -213,7 +221,7 @@ export class LiveWall {
     at(this.ogeo, 'normal', A.on, 3);
     at(this.ogeo, 'cell', A.oc, 1);
     this.ogeo.setIndex(new THREE.BufferAttribute(this.oidx, 1).setUsage(THREE.DynamicDrawUsage));
-    wallMeshes(scene, this.tex, this.geo, this.ogeo, bloodU);
+    this.meshes = wallMeshes(scene, this.tex, this.geo, this.ogeo, bloodU);
     this.whole();
     this.build();
   }
@@ -221,7 +229,7 @@ export class LiveWall {
   // ── 판 ─────────────────────────────────────
   private rect(): Poly {
     const h = this.half;
-    return { pts: [[-h, 0], [h, 0], [h, WALL_H], [-h, WALL_H]], lab: [L_FLOOR, L_END, L_TOP, L_END] };
+    return { pts: [[-h, 0], [h, 0], [h, this.H], [-h, this.H]], lab: [L_FLOOR, this.end, L_TOP, this.end] };
   }
 
   // 판 한 장으로(처음·다 메워졌을 때)
@@ -229,10 +237,10 @@ export class LiveWall {
     for (const p of this.plates) this.drop(p);
     this.plates = [];
     if (this.wood) {
-      const n = Math.round((this.half * 2) / PLANK_W);
+      const W = this.pw, n = Math.round((this.half * 2) / W);
       for (let i = 0; i < n; i++) {
-        const a = -this.half + i * PLANK_W, b = i === n - 1 ? this.half : a + PLANK_W;
-        this.addPlate({ pts: [[a, 0], [b, 0], [b, WALL_H], [a, WALL_H]], lab: [L_FLOOR, i === n - 1 ? L_END : L_SEAM, L_TOP, i ? L_SEAM : L_END] });
+        const a = -this.half + i * W, b = i === n - 1 ? this.half : a + W;
+        this.addPlate({ pts: [[a, 0], [b, 0], [b, this.H], [a, this.H]], lab: [L_FLOOR, i === n - 1 ? this.end : L_SEAM, L_TOP, i ? L_SEAM : this.end] });
       }
     } else this.addPlate(this.rect());
     this.intact = this.plates.length;
@@ -241,7 +249,7 @@ export class LiveWall {
 
   // 널빤지면 그 널의 색
   private tone(u: number) {
-    return this.wood ? this.tones[Math.max(0, Math.floor((u + this.half) / PLANK_W)) % this.tones.length] : this.cWall;
+    return this.wood ? this.tones[Math.max(0, Math.floor((u + this.half) / this.pw)) % this.tones.length] : this.cWall;
   }
 
   private addPlate(poly: Poly, fill: Hole | null = null) {
@@ -291,13 +299,13 @@ export class LiveWall {
     // 아주 세면 구멍 위쪽도 무너진다
     if (tall) {
       out = out.filter((s) => s.y <= py + E || Math.abs(s.x - pu) >= R * 1.1);
-      const top = WALL_H - py - E;
+      const top = this.H - py - E;
       for (let y = 0; y < top; y += 0.5) {
         const w = R * (0.95 - 0.45 * (y / top)) * rand(0.8, 1.15);
         for (let x = -w + rand(0, 0.3); x <= w; x += rand(0.38, 0.75)) out.push({ x: pu + x, y: py + E + y + rand(-0.22, 0.22), size: 0.5, above: true });
       }
     }
-    return out.filter((s) => Math.abs(s.x) < this.half && s.y > 0 && s.y < WALL_H);
+    return out.filter((s) => Math.abs(s.x) < this.half && s.y > 0 && s.y < this.H);
   }
 
   // 나무: 날아온 몸의 실루엣(머리·몸통·벌린 팔다리)대로 뚫린다. 널이 세로로 부러지므로 폭이 제각각인 세로줄마다 몸에 가려지는 높이 구간을 찾아,
@@ -306,7 +314,7 @@ export class LiveWall {
     const s = tuning.walls.woodFine, jag = tuning.walls.woodJag;
     const out: Seed[] = [];
     const add = (x: number, y: number, size: number, gone = false) => {
-      if (Math.abs(x) < this.half && y > 0 && y < WALL_H) out.push({ x, y, size, above: false, out: gone });
+      if (Math.abs(x) < this.half && y > 0 && y < this.H) out.push({ x, y, size, above: false, out: gone });
     };
     const hit = (x: number, y: number) => sil.some((c) => segDist(x, y, c) < c.r + 0.04);
     // 부러진 끝: 대개 조금, 가끔 길게 찢어진다
@@ -348,7 +356,7 @@ export class LiveWall {
     // 양옆에 남는 널: 가까운 줄은 잘게, 멀수록 길게
     for (const [x, sg] of [[x0, -1], [x1, 1]] as const) {
       for (let y = y0 - 0.3; y < y1 + 0.6; y += rand(0.5, 1)) add(x + sg * rand(0.06, 0.14), y, s);
-      for (const d of [0.55, 1.5]) for (let y = 0.8; y < WALL_H; y += 2.4) add(x + sg * d + rand(-0.1, 0.1), y + rand(-0.6, 0.6), 0.6);
+      for (const d of [0.55, 1.5]) for (let y = 0.8; y < this.H; y += 2.4) add(x + sg * d + rand(-0.1, 0.1), y + rand(-0.6, 0.6), 0.6);
     }
     return out;
   }
@@ -392,7 +400,7 @@ export class LiveWall {
         for (const p of [c.a, c.b]) sb = [Math.min(sb[0], p[0] - c.r), Math.max(sb[1], p[0] + c.r), Math.min(sb[2], p[1] - c.r), Math.max(sb[3], p[1] + c.r)];
     }
     const pu = Math.max(-this.half + 0.1, Math.min(this.half - 0.1, this.wood ? (sb[0] + sb[1]) / 2 : toU(point)));
-    const py = Math.max(0.15, Math.min(WALL_H - 0.15, this.wood ? (sb[2] + sb[3]) / 2 : point.y));
+    const py = Math.max(0.15, Math.min(this.H - 0.15, this.wood ? (sb[2] + sb[3]) / 2 : point.y));
     const t = Math.min(1, Math.max(0, (strength - this.spec.breakFrom) / Math.max(0.01, 1 - this.spec.breakFrom)));
     const R = W.breakRadius * (0.8 + 0.35 * t);
     // 몸이 지나갈 자리까지는 촘촘한 조각이어야 한다(바깥 큰 판이 통째로 빠지지 않게)
@@ -458,7 +466,7 @@ export class LiveWall {
     }
     this.plates = keep;
     // 이웃과 조금만 맞닿아 대롱대롱 걸린 조각은 같이 떨어진다
-    const zone: Box = [pu - E - 5, pu + E + 5, -1, WALL_H + 1]; // 먼 판은 볼 것 없다
+    const zone: Box = [pu - E - 5, pu + E + 5, -1, this.H + 1]; // 먼 판은 볼 것 없다
     const around = keep.map((k) => ({ p: k.poly, b: bounds(k.poly) })).filter((k) => k.b[1] > zone[0] && k.b[0] < zone[1]);
     const near = fresh.map((f) => ({ p: f[0], b: bounds(f[0]) }));
     for (let round = 0; round < 4; round++) {
@@ -600,7 +608,7 @@ export class LiveWall {
       const us = poly.pts.map((q) => q[0]), ys = poly.pts.map((q) => q[1]);
       return [Math.min(...us), Math.max(...us), Math.min(...ys), Math.max(...ys)];
     });
-    const seen = P.map((_, i) => box[i][2] < 0.01 || box[i][0] < -this.half + 0.01 || box[i][1] > this.half - 0.01);
+    const seen = P.map((_, i) => box[i][2] < 0.01 || (this.frame.def.posts && (box[i][0] < -this.half + 0.01 || box[i][1] > this.half - 0.01)));
     const queue = seen.flatMap((s, i) => (s ? [i] : []));
     const e = 0.012;
     while (queue.length) {
@@ -686,7 +694,7 @@ export class LiveWall {
         p.wait -= dt;
         if (p.wait > 0) continue;
         // 받침을 잃고 떨어짐: 때린 쪽으로 살짝 기울며 툭
-        const far = Math.max(0, p.rest.y - p.hole.py) / WALL_H;
+        const far = Math.max(0, p.rest.y - p.hole.py) / this.H;
         const g = p.hole.push * (p.blast ? rand(4, 11) * (1.1 - far) : rand(0.8, 2.4) * (1 + p.hole.power));
         _v.copy(this.normal).multiplyScalar(g).addScaledVector(this.tangent, p.blast ? rand(-2.5, 2.5) : rand(-0.6, 0.6));
         _v.y = p.blast ? rand(-1, 3.5) : rand(-0.5, 0.3);
@@ -881,10 +889,18 @@ export class LiveWall {
   }
 
   bloodHit(point: THREE.Vector3, normal: THREE.Vector3, vel: THREE.Vector3) {
-    if (normal.dot(this.normal) < 0.7) return null;
-    const u = (point.x - this.base.x) * this.tangent.x + (point.z - this.base.z) * this.tangent.z;
-    if (Math.abs(u) > this.half || point.y < 0 || point.y > WALL_H) return null;
-    return { wall: this.wall, u, y: point.y, du: vel.dot(this.tangent), dv: vel.y };
+    const s = normal.dot(this.normal);
+    const face = s > 0.7 ? this.frame.front : s < -0.7 ? this.frame.back : null;
+    if (!face) return null;
+    const u = (point.x - this.base.x) * this.tangent.x + (point.z - this.base.z) * this.tangent.z + this.half;
+    if (u < 0 || u > face.len || point.y < 0 || point.y > this.H) return null;
+    return { face, u, y: point.y, du: vel.dot(this.tangent), dv: vel.y };
+  }
+
+  /** 치우거나 다시 세운다(멀쩡할 때만) */
+  show(on: boolean) {
+    this.body.setEnabled(on);
+    for (const m of this.meshes) m.visible = on;
   }
 
   reset() {
@@ -911,20 +927,24 @@ export class LiveWall {
     const A = this.arr;
     let v = 0, o = 0, x = 0;
     const base = this.base, tg = this.tangent, zx = this.zAxis, T2 = this.T2;
+    const { front: fr, back, def } = this.frame;
+    const su = PLANK_W / this.pw, sy = WALL_H / this.H; // 널빤지 무늬를 실제 널 폭·벽 높이에 맞춘다
     const pattern = this.wood ? SURF.wood : SURF.none;
     // zr = 붙어 있을 때의 깊이(옆면은 3mm 안쪽: 이웃 앞면과 같은 깊이로 만나면 그 줄이 비친다)
-    const vert = (u: number, y: number, z: number, zr: number, cu: number, cy: number, cz: number, nx: number, ny: number, nz: number, c: THREE.Color, id: number, face: number) => {
+    const vert = (u: number, y: number, z: number, zr: number, cu: number, cy: number, cz: number, nx: number, ny: number, nz: number, c: THREE.Color, id: number, face: FaceRect | null) => {
       const k = v * 3;
       A.pos[k] = u - cu; A.pos[k + 1] = y - cy; A.pos[k + 2] = z - cz;
       A.rest[k] = base.x + tg.x * u + zx.x * zr; A.rest[k + 1] = y; A.rest[k + 2] = base.z + tg.z * u + zx.z * zr;
       A.nrm[k] = nx; A.nrm[k + 1] = ny; A.nrm[k + 2] = nz;
       A.col[k] = c.r; A.col[k + 1] = c.g; A.col[k + 2] = c.b;
       A.cid[v] = id;
-      A.bl[k] = (u + this.half) / (this.half * 2); A.bl[k + 1] = (this.wall * WALL_H + y) / (WALL_H * 4); A.bl[k + 2] = face;
-      A.sf[k] = u; A.sf[k + 1] = y; A.sf[k + 2] = skinOn ? pattern : SURF.none;
+      if (face) (A.bl[k] = (face.u + u + this.half) / this.sheet.w, A.bl[k + 1] = (face.v + y) / this.sheet.h);
+      A.bl[k + 2] = face ? (def.shadow ? 2 : 1) : !def.shadow ? 0 : shell ? -1 : -2;
+      A.sf[k] = (u + this.half) * su; A.sf[k + 1] = y * sy; A.sf[k + 2] = skinOn ? pattern : SURF.none;
       v++;
     };
     let skinOn = false;
+    let shell = false; // 벽의 바깥 면인가(멀쩡할 때 그림자를 드리우는 면)
     const outer = (z: number) => Math.abs(Math.abs(z) - T2) < 1e-6;
     const prism = (id: number, pts: V2[], lab: number[], z0: number, z1: number, cu: number, cy: number, plate: Plate | null) => {
       const n = pts.length;
@@ -946,8 +966,8 @@ export class LiveWall {
       for (const z of [z1, z0]) {
         const s = z === z1 ? 1 : -1;
         const skin = outer(z);
-        skinOn = skin;
-        const face = skin && s === this.inSign ? 1 : 0; // 방 안쪽 겉면에만 피가 묻는다
+        skinOn = shell = skin;
+        const face = !skin ? null : s === this.inSign ? fr : back; // 겉면에만 피가 묻는다
         // 겉면은 띠 경계에서 색이 갈린다
         const parts: [Poly, THREE.Color][] = !skin ? [[front, this.cCore]] : this.wood ? [[front, this.tone(cu || centroid(front)[0])]] : [[clip(front, 0, -1, -BAND_H, 0), this.cWall], [clip(front, 0, 1, BAND_H, 0), this.cBand]];
         for (const [pl, c] of parts)
@@ -958,8 +978,9 @@ export class LiveWall {
       const hi = outer(z1) ? z1 - 0.003 : z1, lo = outer(z0) ? z0 + 0.003 : z0;
       for (let k = 0; k < n; k++) {
         const a = pts[k], b = pts[(k + 1) % n];
+        shell = lab[k] === L_TOP || lab[k] === L_END;
         const c = plate?.cracks.some((q) => q.e === k) ? this.cCrack : lab[k] === L_TOP || lab[k] === L_SEAM ? this.tone(cu || pts[0][0]) : this.cCore;
-        const side = (q: V2, top: boolean) => vert(q[0], q[1], top ? z1 : z0, top ? hi : lo, cu, cy, cz, en[k][0], en[k][1], 0, c, id, 0);
+        const side = (q: V2, top: boolean) => vert(q[0], q[1], top ? z1 : z0, top ? hi : lo, cu, cy, cz, en[k][0], en[k][1], 0, c, id, null);
         side(a, true); side(a, false); side(b, false);
         side(a, true); side(b, false); side(b, true);
       }

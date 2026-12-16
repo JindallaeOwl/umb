@@ -75,12 +75,15 @@ const splatFrag = /* glsl */ `
 
 // 자국 하나가 주변에 더하는 피의 양. 가운데가 가장 많고 반지름 1.15에서 0. r: 양, g: 양 × 마른 정도
 // a: 벽·기둥 받침에 가까운 곳만 자국 모양까지의 거리(벽 모서리에 고인 피 cornerBlood.ts가 읽음). 더하지 않고 최댓값으로 합친다
+const MAX_BOX = 10;
 const amountFrag = /* glsl */ `
+  #define MAX_BOX ${MAX_BOX}
   ${HEAD}
   uniform float uPool;
   uniform float uGrow;
   uniform float uHalf;
   uniform vec3 uPillar[2]; // 기둥 받침: x, z, 반폭
+  uniform vec4 uBox[MAX_BOX]; // 방 안에 선 벽: 중심 x, z, 반폭 x, z(안 쓰는 칸은 멀리)
   varying vec2 vPool;
   ${BLOOD_SHAPE_GLSL}
   void main() {
@@ -98,6 +101,10 @@ const amountFrag = /* glsl */ `
     for (int i = 0; i < 2; i++) {
       vec2 q = abs(at - vec2(uPillar[i].x, -uPillar[i].y));
       near = min(near, abs(max(q.x, q.y) - uPillar[i].z));
+    }
+    for (int i = 0; i < MAX_BOX; i++) {
+      vec2 q = abs(at - vec2(uBox[i].x, -uBox[i].y)) - uBox[i].zw;
+      near = min(near, abs(max(q.x, q.y)));
     }
     if (near < 0.12) {
       bGrow = uGrow;
@@ -154,8 +161,9 @@ export class BloodSplats {
   private up = new THREE.Vector3(0, 1, 0);
   private qFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 
-  /** half = 웅덩이가 생기는 바닥의 반 길이(m, 방 크기), pillars = 기둥 받침(x, z, 반폭) 둘 */
-  constructor(scene: THREE.Scene, half: number, pillars: THREE.Vector3[]) {
+  /** half = 웅덩이가 생기는 바닥의 반 길이(m, 방 크기), pillars = 기둥 받침(x, z, 반폭) 둘, boxes = 방 안에 선 벽(중심 x·z, 반폭 x·z) */
+  constructor(scene: THREE.Scene, half: number, pillars: THREE.Vector3[], boxes: THREE.Vector4[] = []) {
+    if (boxes.length > MAX_BOX) throw new Error('방 안에 선 벽이 너무 많다');
     const geo = new THREE.PlaneGeometry(1, 1);
     this.attr = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
     this.attr.setUsage(THREE.DynamicDrawUsage);
@@ -176,6 +184,7 @@ export class BloodSplats {
       uPool: { value: 0.35 },
       uHalf: { value: half },
       uPillar: { value: pillars },
+      uBox: { value: Array.from({ length: MAX_BOX }, (_, i) => boxes[i] ?? new THREE.Vector4(1e4, 1e4, 0, 0)) },
       uColor: bloodColor,
       uDry: bloodDry,
       uTex: { value: this.rt.texture },

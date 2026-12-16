@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { toonVertexMat, regOutline } from '../render/toon';
 import { PAL } from '../render/palette';
-import { WALL_BLOOD_FRAG, WALL_BLOOD_OUT } from '../fx/wallBlood';
+import { WALL_BLOOD_FRAG, WALL_BLOOD_OUT, type FaceRect } from '../fx/wallBlood';
+import { WALL_KINDS, type WallDef } from './wallKinds';
 
 // 벽(미리 쪼갠 walls.ts, 실시간으로 쪼개는 liveWall.ts)이 같이 쓰는 치수·다각형 도구·재질
 
@@ -12,10 +13,11 @@ export const WALL_T = 1;
 export const BAND_H = 1.1;
 export const TEX_W = 128; // 데이터 텍스처 폭(텍셀). 조각 하나에 2텍셀(위치+크기, 회전)
 
-/** 벽돌 한 장·널빤지 한 장 크기(m). 폭은 벽 길이(26m)에 딱 나누어떨어지게 */
+/** 벽돌 한 장·널빤지 한 장의 기준 크기(m). 벽 길이·높이에 딱 나누어떨어지게 조금 늘이거나 줄인다(fit) */
 export const BRICK_W = 26 / 24;
 export const BRICK_H = WALL_H / 11;
 export const PLANK_W = 26 / 38;
+export const fit = (len: number, unit: number) => len / Math.max(1, Math.round(len / unit));
 /** 무늬 종류(surf 속성의 z). 벽돌은 두 겹이 반 장씩 어긋난다 */
 export const SURF = { none: 0, brickA: 1, brickB: 2, wood: 3 } as const;
 
@@ -24,7 +26,7 @@ const glc = (hex: number) => {
   const c = new THREE.Color(hex);
   return `vec3(${glf(c.r)}, ${glf(c.g)}, ${glf(c.b)})`;
 };
-// 그림 텍스처 없이 거리 함수로 그린다. vSurf = (벽을 따라 u, 높이 y, 무늬). 무늬가 음수면 떨어져 나간 조각
+// 그림 텍스처 없이 거리 함수로 그린다. vSurf = (벽 시작부터 u, 높이 y — 둘 다 기준 크기로 늘이거나 줄인 값, 무늬). 무늬가 음수면 떨어져 나간 조각
 const SURF_FRAG = /* glsl */ `
   float sk = abs(vSurf.z);
   float fw = max(length(fwidth(vSurf.xy)) * 0.7, 1e-4);
@@ -32,7 +34,7 @@ const SURF_FRAG = /* glsl */ `
     vec2 sp = vSurf.xy;
     if (sk < 2.5) {
       float row = floor(sp.y / ${glf(BRICK_H)});
-      float su = sp.x + 13.0 + (mod(row, 2.0) + (sk > 1.5 ? 1.0 : 0.0)) * ${glf(BRICK_W / 2)};
+      float su = sp.x + (mod(row, 2.0) + (sk > 1.5 ? 1.0 : 0.0)) * ${glf(BRICK_W / 2)};
       float cell = floor(su / ${glf(BRICK_W)});
       vec2 q = vec2((fract(su / ${glf(BRICK_W)}) - 0.5) * ${glf(BRICK_W)}, (fract(sp.y / ${glf(BRICK_H)}) - 0.5) * ${glf(BRICK_H)});
       float h = fract(sin(row * 12.99 + cell * 78.23) * 437.58);
@@ -57,7 +59,7 @@ const SURF_FRAG = /* glsl */ `
       }
       diffuseColor.rgb = bc;
     } else {
-      float su = sp.x + 13.0;
+      float su = sp.x;
       float id = floor(su / ${glf(PLANK_W)});
       float x = su - (id + 0.5) * ${glf(PLANK_W)};
       float h = fract(sin(id * 91.7 + 3.1) * 437.58);
@@ -93,6 +95,50 @@ const SURF_FRAG = /* glsl */ `
 
 /** 떨어졌지만 아직 벽에 붙다시피 한 조각의 크기 값(그림자 없음) */
 export const NO_SHADOW = 0.9995;
+
+/** 벽 하나의 좌표계와 핏자국 그림판 자리 */
+export interface WallFrame {
+  def: WallDef;
+  base: THREE.Vector3; // 두께 가운데, 바닥
+  normal: THREE.Vector3; // 앞면이 보는 쪽
+  tangent: THREE.Vector3; // 벽을 따라가는 쪽
+  zAxis: THREE.Vector3; // 조각 로컬 z(두께 방향)
+  inSign: number; // 로컬 z가 앞면 쪽이면 +1
+  half: number; // 길이 절반
+  h: number;
+  front: FaceRect;
+  back: FaceRect | null;
+}
+
+/** 벽 정의 → 좌표계. 핏자국 면들은 한 그림판에 줄줄이 채워 넣는다 */
+export function wallFrames(defs: readonly WallDef[]) {
+  const width = Math.max(...defs.map((d) => d.len));
+  const gap = 0.1;
+  let u = 0, v = 0, row = 0;
+  const place = (len: number, h: number): FaceRect => {
+    if (u > 0 && u + len > width + 1e-6) ((v += row + gap), (u = row = 0));
+    const r = { u, v, len, h };
+    u += len + gap;
+    row = Math.max(row, h);
+    return r;
+  };
+  const frames = defs.map((def): WallFrame => {
+    const x = def.along === 'x';
+    const tangent = new THREE.Vector3(x ? 1 : 0, 0, x ? 0 : 1);
+    const normal = new THREE.Vector3(x ? 0 : def.front, 0, x ? def.front : 0);
+    const zAxis = new THREE.Vector3().crossVectors(tangent, new THREE.Vector3(0, 1, 0));
+    return {
+      def, tangent, normal, zAxis, base: new THREE.Vector3(def.x, 0, def.z), inSign: zAxis.dot(normal) > 0 ? 1 : -1, half: def.len / 2, h: def.h,
+      front: place(def.len, def.h), back: def.both ? place(def.len, def.h) : null,
+    };
+  });
+  return { frames, width, height: v + row };
+}
+
+/** 면 한가운데 좌표(월드). side: 앞면 1, 뒷면 -1 */
+export const faceDepth = (f: WallFrame, side: number) => (WALL_KINDS[f.def.kind].thick / 2) * side;
+
+const SHADOW_PUSH = 4; // 그림자 깊이를 기울기에 비례해 뒤로 미는 정도
 
 export interface BloodU {
   uBloodTex: { value: THREE.Texture | null };
@@ -175,6 +221,14 @@ export function wallMeshes(scene: THREE.Scene, tex: THREE.DataTexture, geo: THRE
         '#include <common>\nvarying vec3 vSurf;\nvarying vec3 vBlood;\nuniform sampler2D uBloodTex;\nuniform vec3 uBloodColor;\nuniform vec3 uBloodDry;',
       )
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + SURF_FRAG + WALL_BLOOD_FRAG)
+      // 홀로 선 벽의 해를 등진 면은 그림자를 받지 않는다(어차피 직사광이 없는 면. 받으면 자기 그림자가 톱니로 비친다)
+      .replace(
+        '#include <lights_fragment_begin>',
+        THREE.ShaderChunk.lights_fragment_begin.replace(
+          /directLight\.visible && receiveShadow/g,
+          'directLight.visible && receiveShadow && (abs(vBlood.z - 0.5) < 1.0 || dot(geometryNormal, directLight.direction) > 0.0)',
+        ),
+      )
       .replace('#include <opaque_fragment>', WALL_BLOOD_OUT + '\n#include <opaque_fragment>');
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\n' + glsl + '\nattribute vec3 restPos;\nattribute vec3 blood;\nattribute vec3 surf;\nvarying vec3 vBlood;\nvarying vec3 vSurf;')
@@ -184,18 +238,37 @@ export function wallMeshes(scene: THREE.Scene, tex: THREE.DataTexture, geo: THRE
       .replace('#include <begin_vertex>', 'vec3 transformed = cellP.w == -1.0 ? restPos : qrot(cellQ, position * abs(cellP.w)) + cellP.xyz;');
   };
   mat.customProgramCacheKey = () => 'wallcells';
-  // 그림자: 벽에서 다 빠져나온 조각만 드리운다(크기 1). 막 떨어진 조각은 크기를 NO_SHADOW로 — 안 그러면 맞는 순간 벽이 시커멓게 물든다. 붙어 있는 벽도 그림자 없음
+  // 그림자: 벽에서 다 빠져나온 조각(크기 1)과, 홀로 선 벽이면 붙어 있는 조각도(blood.z가 -1이나 2).
+  // 벽 속에 숨은 면(-2)은 뺀다. 아래 깊이 보정은 꼭짓점에서 그만큼 해 쪽으로 당겨 없앤다 — 그대로 두면
+  // 발치 10여 cm에 그림자가 비어 벽이 떠 보였다(빛 방향으로만 당기니 그림자 윤곽은 안 변한다)
+  // 막 떨어진 조각은 크기를 NO_SHADOW로 — 안 그러면 맞는 순간 벽이 시커멓게 물든다. 방을 둘러싼 벽은 붙어 있으면 그림자 없음
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   depth.onBeforeCompile = (sh) => {
     sh.uniforms.cellTex = { value: tex };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\n' + glsl)
-      .replace('#include <begin_vertex>', 'fetchCell();\nvec3 transformed = cellP.w < 0.9998 ? vec3(0.0, -1e4, 0.0) : qrot(cellQ, position * cellP.w) + cellP.xyz;');
+      .replace('#include <common>', '#include <common>\n' + glsl + '\nattribute vec3 restPos;\nattribute vec3 blood;')
+      .replace(
+        '#include <begin_vertex>',
+        `fetchCell();
+        bool stands = cellP.w < -0.5 && (blood.z > 1.5 || abs(blood.z + 1.0) < 0.5);
+        vec3 transformed = stands ? (cellP.w == -1.0 ? restPos : qrot(cellQ, position * -cellP.w) + cellP.xyz)
+          : cellP.w < 0.9998 ? vec3(0.0, -1e4, 0.0) : qrot(cellQ, position * cellP.w) + cellP.xyz;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        if (stands) {
+          vec3 ln = mat3(viewMatrix) * qrot(cellQ, normal);
+          float slope = max(abs(ln.x), abs(ln.y)) / max(abs(ln.z), 1e-3);
+          float texel = 2.0 / projectionMatrix[0][0] / 1024.0; // 그림자 맵 한 칸(m)
+          gl_Position.z += projectionMatrix[2][2] * min(slope * texel * ${SHADOW_PUSH.toFixed(1)} + 0.1, 4.0);
+        }`,
+      );
   };
   depth.customProgramCacheKey = () => 'wallcells-depth';
   // 조각 면에 줄무늬 그림자(여드름)가 져서 그림자 맵에 그릴 때만 깊이를 살짝 뒤로 민다
   depth.polygonOffset = true;
-  depth.polygonOffsetFactor = 4;
+  depth.polygonOffsetFactor = SHADOW_PUSH;
   depth.polygonOffsetUnits = 10;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.customDepthMaterial = depth;
@@ -239,4 +312,5 @@ export function wallMeshes(scene: THREE.Scene, tex: THREE.DataTexture, geo: THRE
   outline.castShadow = false;
   outline.receiveShadow = false;
   scene.add(outline);
+  return [mesh, outline];
 }
