@@ -118,7 +118,7 @@ const store = typeof localStorage === 'undefined' ? null : localStorage;
 export const ZONE_KINDS = ['plaster', 'brick', 'wood'] as const;
 const saved = store?.getItem(KIND) as (typeof ZONE_KINDS)[number];
 export const zoneKind = ZONE_KINDS.includes(saved) ? saved : 'plaster';
-export const level: Level = import.meta.env.DEV && store?.getItem(KEY) === 'yard' ? yard(zoneKind) : practice();
+export const level: Level = store?.getItem(KEY) === 'yard' ? yard(zoneKind) : practice();
 
 /** 연습장 ↔ 시험용 구역 */
 export function switchLevel() {

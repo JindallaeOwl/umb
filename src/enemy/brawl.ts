@@ -10,6 +10,7 @@ import { Hearts } from '../player/hearts';
 import { tuning } from '../debug/tuning';
 import { clamp, rand } from '../core/pool';
 import { DUMMY_TYPES, Dummy } from './dummy';
+import { Nav } from './nav';
 import { GoblinBrain, type GoblinFx, type GoblinWorld } from './goblin';
 
 // 고블린 싸움 한 판: 무리 등장, 덤비는 순서, 플레이어 체력·쓰러짐.
@@ -57,10 +58,12 @@ export class Brawl implements GoblinWorld {
   private shape = new RAPIER.Ball(0.6);
   readonly phys: Physics;
   readonly player: Player;
+  readonly nav: Nav;
 
   constructor(private d: BrawlDeps, firstId: number) {
     this.phys = d.phys;
     this.player = d.player;
+    this.nav = new Nav(d.phys, d.half, DUMMY_TYPES.goblin.species.capR);
     for (let i = 0; i < GOBLIN_MAX; i++) {
       const g = new Dummy(firstId + i, DUMMY_TYPES.goblin, d.phys, d.scene, new THREE.Vector3(-10 + i, 0, 11));
       const b = new GoblinBrain(g, this, d.scene);
@@ -98,6 +101,7 @@ export class Brawl implements GoblinWorld {
     this.hearts.set(this.hp, tuning.health.max);
     this.wave = 0;
     this.safeT = 0;
+    this.nav.reset();
     this.begin(0.6);
   }
 
@@ -198,6 +202,7 @@ export class Brawl implements GoblinWorld {
     if (!this.on) return;
     this.safeT -= dt;
     this.gapT -= dt;
+    this.nav.step(dt, this.player.position);
     for (const g of this.goblins) {
       // 맵 밖으로 날아가면 체력과 상관없이 끝
       if (!g.gone && !g.dead && (g.flying || g.state === 'ragdoll')) {

@@ -4,6 +4,7 @@ import { tuning } from '../debug/tuning';
 import { clamp, rand } from '../core/pool';
 import type { Dummy } from './dummy';
 import { Knife } from './knife';
+import type { Nav } from './nav';
 
 // 덤비는 고블린의 머리(행동)와 몸짓. 몸·날아가기·래그돌·잡기는 Dummy가 그대로 맡고,
 // 여기서는 멀쩡히 서 있는 동안(state 'idle')만 걷고 때린다. 맞아서 상태가 바뀌면 하던 동작을 버린다.
@@ -41,6 +42,7 @@ export interface GoblinWorld {
   phys: Physics;
   player: { readonly position: THREE.Vector3 };
   playerDown(): boolean;
+  nav: Nav;
   others: GoblinBrain[];
   /** 지금 덤벼도 되나(한꺼번에 덤비는 수 제한) */
   claim(): boolean;
@@ -77,6 +79,10 @@ export class GoblinBrain {
   t = 0; // 지금 동작이 시작된 뒤 시간
   cooldown = rand(0.5, 1.6);
   readonly knife: Knife;
+  private path = new THREE.Vector3(); // 벽을 돌아갈 때 걸어갈 쪽
+  private route: 'direct' | 'path' | null = 'direct';
+  private routeT = 0;
+  private stuckT = 0; // 돌아가는데 못 움직인 시간
   private want: 'stab' | 'butt' | null = null; // 덤비기로 하고 다가가는 중
   private wantT = 0;
   private yaw = 0;
@@ -205,7 +211,8 @@ export class GoblinBrain {
           if (t >= 0) this.go('notice');
           break;
         }
-        this.turn(dt, 9);
+        this.steer(dt);
+        this.turn(dt, 9, this.route === 'path' ? this.path : _to); // 돌아갈 땐 가는 쪽을 본다
         this.roam(dt, dist);
         break;
       case 'notice':
@@ -243,7 +250,7 @@ export class GoblinBrain {
       }
       case 'stab':
         // 칼이 뻗은 동안 앞에 있으면 맞는다
-        if (!this.hit && t > 0.03 && t < 0.15 && dist < G.stabReach && _to.dot(this.dir) > 0.8 && Math.abs(pp.y - _at.y) < 1.2) {
+        if (!this.hit && t > 0.03 && t < 0.15 && dist < G.stabReach && this.clear(dist) && _to.dot(this.dir) > 0.8 && Math.abs(pp.y - _at.y) < 1.2) {
           this.hit = true;
           this.w.hitPlayer('stab', this.dir);
         }
@@ -409,10 +416,18 @@ export class GoblinBrain {
     this.dir.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
   }
 
-  private turn(dt: number, rate: number) {
-    let da = Math.atan2(_to.x, _to.z) - this.yaw;
+  private turn(dt: number, rate: number, to = _to) {
+    let da = Math.atan2(to.x, to.z) - this.yaw;
     da = Math.atan2(Math.sin(da), Math.cos(da));
     this.yaw += da * (1 - Math.exp(-rate * dt));
+  }
+
+  // 플레이어에게 곧장 갈 수 있나, 벽을 돌아가야 하나(0.1초쯤마다 다시 본다)
+  private steer(dt: number) {
+    this.routeT -= dt;
+    if (this.routeT > 0) return;
+    this.routeT = rand(0.07, 0.12);
+    this.route = this.w.nav.toward(_at, this.w.player.position, this.path);
   }
 
   // 다가오기 → 둘레를 맴돌기 → 차례가 오면 덤비기
@@ -431,7 +446,7 @@ export class GoblinBrain {
     if (this.want) {
       this.wantT += dt;
       const [lo, hi] = this.want === 'stab' ? [0, G.stabFrom] : [G.buttFrom, G.buttTo];
-      if (dist >= lo && dist <= hi) {
+      if (dist >= lo && dist <= hi && this.clear(dist)) {
         const w = this.want;
         d.drive(0, 0);
         this.go(w === 'stab' ? 'stabWind' : 'buttWind', 0.08);
@@ -459,6 +474,8 @@ export class GoblinBrain {
     const radial = clamp((dist - R) * 2, -1, 1);
     _t.set(_to.z, 0, -_to.x).multiplyScalar(this.side);
     _w.copy(_to).multiplyScalar(radial).addScaledVector(_t, near * 0.7);
+    if (this.route === 'path') _w.copy(this.path);
+    else if (!this.route) _w.set(0, 0, 0); // 길이 없으면 열릴 때까지 기다린다
     // 동료와 겹치지 않게
     for (const o of this.w.others) {
       if (o === this || !o.alive) continue;
@@ -472,17 +489,31 @@ export class GoblinBrain {
     }
     if (_w.lengthSq() > 1) _w.normalize();
     // 기둥·벽·사물이 앞을 막으면 면을 따라 비켜 간다
+    const round = this.route === 'path';
     const l = _w.length();
     if (l > 0.1) {
-      const n = this.block(_w.x / l, _w.z / l, 1.1);
+      // 길을 따라 돌아가는 중에는 바로 앞만 본다(모서리를 돌 때 엉뚱한 쪽으로 밀리지 않게). 걸려서 못 가면 좌우로 번갈아 비켜 본다
+      const v = d.velocity;
+      this.stuckT = round && Math.hypot(v.x, v.z) < 0.5 ? this.stuckT + dt : Math.max(0, this.stuckT - dt * 2);
+      if (this.stuckT > 0.4) {
+        const s = Math.floor(this.stuckT / 0.8) % 2 ? -this.side : this.side;
+        const x = _w.x;
+        _w.x += _w.z * s * 1.5;
+        _w.z -= x * s * 1.5;
+        _w.normalize();
+      }
+      const n = this.block(_w.x / l, _w.z / l, round ? 0.6 : 1.1);
+      const slide = round ? 0 : 0.8;
       const k = n ? _w.x * n.x + _w.z * n.z : 0;
       if (n && k < 0) {
-        _w.x += -n.x * k + n.z * this.side * 0.8;
-        _w.z += -n.z * k - n.x * this.side * 0.8;
-        if (_w.lengthSq() > 1) _w.normalize();
+        _w.x += -n.x * k + n.z * this.side * slide;
+        _w.z += -n.z * k - n.x * this.side * slide;
+        if (round) _w.setLength(l);
+        else if (_w.lengthSq() > 1) _w.normalize();
       }
+      if (round) this.w.nav.slide(_at, _w);
     }
-    const sp = this.want || dist > G.orbit + 1.5 ? G.speed : G.orbitSpeed;
+    const sp = this.want || round || dist > G.orbit + 1.5 ? G.speed : G.orbitSpeed;
     d.walk(_w.x * sp, _w.z * sp, dt);
   }
 

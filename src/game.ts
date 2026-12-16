@@ -274,8 +274,8 @@ export class Game {
     this.input.onKey.push((code) => {
       if (code === 'Backquote') panel.toggle();
       if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(테스트용: 캔 없이 바로)
-      if (import.meta.env.DEV && code === 'KeyG') this.toggleFight(); // 연습장 ↔ 고블린 싸움
-      if (import.meta.env.DEV && code === 'KeyZ') switchLevel(); // 연습장 ↔ 시험용 구역
+      if (code === 'KeyG') this.toggleFight(); // 연습장 ↔ 고블린 싸움
+      if (code === 'KeyZ') switchLevel(); // 연습장 ↔ 시험용 구역
       if (import.meta.env.DEV && code === 'KeyT') tuning.fx.timeScale = tuning.fx.timeScale < 1 ? 1 : 0.2; // 느리게 보기
     });
 
