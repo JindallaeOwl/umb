@@ -5,8 +5,8 @@
 - whoosh, swing: "Swishes Sound Pack" (opengameart.org/content/swishes-sound-pack), Summoning Wars, CC0
 - boom: "Chunky Explosion" — Joth (opengameart.org/content/chunky-explosion), CC0 / "explosion" — rubberduck "100 CC0 SFX", CC0 — 가공: 길이·음높이
 - slam: rubberduck "100 CC0 SFX" (opengameart.org/content/100-cc0-sfx)의 slam, CC0 — 가공: 음높이 낮춤·길이
-- plasterbreak·plasterland·brickbreak·brickland·woodbreak(2·3번)·woodland(3번): rubberduck "75 CC0 breaking / falling / hit sfx" (opengameart.org/content/75-cc0-breaking-falling-hit-sfx), CC0 — 가공: 모노·EQ·음량 맞춤
-- woodbreak(0·1번)·woodland(0~2번): rubberduck "100 CC0 metal and wood SFX" (opengameart.org/content/100-cc0-metal-and-wood-sfx), CC0 — 가공: 모노·EQ·음량 맞춤
+- plasterbreak·plasterland·brickbreak·brickland: "Wheelbarrow of limestone, reversed"·"Fall of stone"·"Wooden barn door" — Joseph Sardin, BigSoundBank (bigsoundbank.com/wheelbarrow-of-limestone-reversed-s1634.html, fall-of-stone-s1022.html, wooden-barn-door-s0538.html), CC0, 회벽에는 "Door slamming #3"·"Tombstone opening"도 (door-slamming-3-s1339.html, tombstone-opening-s0580.html), CC0 — 가공: 돌 떨어짐·문 쾅·돌무더기 쏟기·석판 갈림을 늦춰(낮춰) 한 소리로 섞음, 짧은 저음 합성 추가, EQ·음량 맞춤
+- woodbreak·woodland: "Ax on wood"·"Wooden barn door" — Joseph Sardin, BigSoundBank (bigsoundbank.com/ax-on-wood-s0536.html, wooden-barn-door-s0538.html), CC0 / rubberduck "100 CC0 metal and wood SFX" (opengameart.org/content/100-cc0-metal-and-wood-sfx)의 wood_breaking·wood_cracking·wood_slam, CC0 — 가공: 늦춰 한 소리로 섞음, 짧은 저음 합성 추가, EQ·음량 맞춤
 - pop: rubberduck "100 CC0 SFX" (opengameart.org/content/100-cc0-sfx)의 plop_01/02, CC0
 - canhiss·canclick·canclack: "Can of soda (opening)" — Joseph Sardin, BigSoundBank (bigsoundbank.com/can-of-soda-opening-s0116.html), CC0 — 가공: 한 녹음을 세 조각으로 잘라 냄(칙 0.105~0.35초, 딸깍 0.455~0.76초, 탁 0.335~0.405초)·페이드·음량 맞춤
 - gulp: "Drink from the gourd #1, #2" — Joseph Sardin & Axeline T., BigSoundBank (bigsoundbank.com/drink-from-the-gourd-1-s3247.html, drink-from-the-gourd-2-s3248.html), CC0 — 가공: 꿀꺽 넘기는 소리 4개만 잘라 냄(0.19~0.26초, 병이 울리는 금속성 꼬리는 잘라 냄)·페이드·음량 맞춤

@@ -289,20 +289,17 @@ export class Sfx {
   }
 
   // 벽이 깨지는 소리(재질별). through = 뚫림, 아니면 겉만 깨짐(작고 짧게). 몸이 부딪히는 소리(thud)에 겹쳐 낸다
-  //   회벽: 낮게 '퍼석' + 우르르 / 벽돌: '와장창' + 낱장이 달그락 / 나무: '빠지직' 두 겹
+  //   회벽: 낮은 '쿵' + 큰 판 몇 덩이가 그르륵 / 벽돌: '쾅' + 작은 덩어리 여럿이 와르르 / 나무: 굵은 '빠각' + 빠지직
+  //   타격·쪼개짐·쏟아짐이 이미 녹음 하나에 섞여 있다(맞는 순간이 가장 크다). 여기서 늦게 시작하는 겹을 더하면
+  //   맞은 순간과 소리가 따로 놀아 동떨어져 들린다
   wallBreak(kind: WallSound, s: number, through: boolean, p?: THREE.Vector3) {
     const ctx = this.ready();
     if (!ctx) return;
-    const t = ctx.currentTime;
     const out = this.spot(p);
     const ev = `${kind}break` as const;
     const g = tuning.fx.wallBreakVolume * (through ? 0.85 + s * 0.45 : 0.45 + s * 0.5);
-    const rate = { plaster: 0.86, brick: 0.95, wood: 1 }[kind] * (through ? 1.05 - s * 0.12 : 1.15);
+    const rate = through ? 1.06 - s * 0.12 : 1.12;
     this.sample(ev, g, rate, { dest: out, reverb: through ? 0.12 : 0 });
-    if (!through) return;
-    this.sample(ev, g * 0.7, rate * 0.78, { dest: out, at: t + 0.045 }); // 낮은 두 번째 겹: 두꺼운 게 갈라지는 느낌
-    if (kind === 'wood') this.thump(ctx, t, 170, 60, 0.35, 0.09, out); // 널빤지 몸통이 울리는 짧은 저음
-    else for (let i = 0; i < 3; i++) this.sample(`${kind}land`, g * rand(0.3, 0.5), rand(0.8, 1.05), { dest: out, at: t + 0.16 + i * rand(0.09, 0.14) }); // 뒤따라 쏟아지는 부스러기
   }
 
   // 무너진 벽 조각이 바닥에 떨어지는 소리(재질별). 몸 맞는 소리(punch)는 섞지 않는다. 클수록 낮은 '쿵'이 더해진다
@@ -312,7 +309,7 @@ export class Sfx {
     const t = ctx.currentTime;
     const out = this.spot(p);
     const light = kind === 'wood';
-    this.sample(`${kind}land`, tuning.fx.wallBreakVolume * (0.35 + s * 0.6), (kind === 'plaster' ? 0.85 : 1) * (1.08 - s * 0.2), { dest: out });
+    this.sample(`${kind}land`, tuning.fx.wallBreakVolume * (0.35 + s * 0.6), 1.08 - s * 0.2, { dest: out });
     this.thump(ctx, t, light ? 150 : 90 - s * 25, light ? 60 : 34, (light ? 0.12 : 0.2) + s * 0.25, 0.07 + s * 0.08, out);
   }
 

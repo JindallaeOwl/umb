@@ -310,7 +310,7 @@ export const tuning = {
     wallSlamFrom: 0.25, // 벽꿍 세기가 이 값을 넘으면 묵직한 '쾅'이 섞이기 시작
     wallBoomFrom: 0.85, // 벽(나무 빼고)을 이 세기쯤부터 뚫을 때만 폭발 '콰앙'
     boomGap: 1.5, // 폭발음이 한 번 나면 이 시간(초) 동안은 다시 안 남
-    wallBreakVolume: 1.4, // 벽 재질별 깨지는 소리 크기
+    wallBreakVolume: 2.4, // 벽 재질별 깨지는 소리 크기
     airPopVolume: 0.4, // 구멍이 뻥 뚫릴 때 공기 '펑' 크기
     soundSpread: 1, // 1 = 맞은 위치에서 소리가 남(좌우 위치), 0 = 화면 정중앙
   },

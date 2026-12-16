@@ -80,7 +80,7 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   fx.add(f, 'wallSlamFrom', 0, 1, 0.05);
   fx.add(f, 'wallBoomFrom', 0, 1, 0.05);
   fx.add(f, 'boomGap', 0, 5, 0.1);
-  fx.add(f, 'wallBreakVolume', 0, 2, 0.05);
+  fx.add(f, 'wallBreakVolume', 0, 4, 0.05);
   fx.add(f, 'airPopVolume', 0, 1, 0.05);
   fx.add(f, 'soundSpread', 0, 1, 0.05);
 
