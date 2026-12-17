@@ -1,0 +1,66 @@
+@font-face { font-family: 'MenuBlack'; src: url('../assets/font/menu.woff2') format('woff2'); font-display: block; }
+
+#hud > :not(#iris) { transition: opacity 0.15s; }
+body.paused #hud > * { opacity: 0; }
+/* 메뉴를 닫았는데 브라우저가 아직 마우스를 안 넘겨줬을 때: 조준점이 콩콩 뛰며 눌러 달라고 한다 */
+body.await #crosshair { animation: menu-await 0.7s ease-in-out infinite alternate; }
+@keyframes menu-await { to { scale: 1.9; } }
+
+#menu {
+  --f: min(22.5vh, 12.4vw);
+  position: fixed; inset: 0; z-index: 5; overflow: hidden; visibility: hidden; pointer-events: none;
+  font-family: 'MenuBlack', sans-serif; user-select: none; cursor: default;
+}
+#menu.live { visibility: visible; }
+#menu.on { pointer-events: auto; }
+
+/* 글자 뒤를 비스듬히 가르는 짙은 하늘 */
+#menu .slab {
+  position: absolute; inset: -10%; background: #1450c8; opacity: 0.62;
+  clip-path: polygon(112% 0, 130% 0, 130% 100%, 104% 100%);
+  transition: clip-path 0.32s cubic-bezier(0.6, 0, 0.9, 0.5);
+}
+#menu .slab.b { background: #2f86f5; opacity: 0.55; transition-delay: 0.05s; }
+#menu.on .slab { clip-path: polygon(62% 0, 130% 0, 130% 100%, 45% 100%); transition: clip-path 0.75s var(--spring) 0.12s; }
+#menu.on .slab.b { clip-path: polygon(57% 0, 62.5% 0, 45.5% 100%, 43.5% 100%); transition-delay: 0.2s; }
+
+/* 떠다니는 색 조각 */
+#menu .bit { position: absolute; scale: 0; transition: scale 0.25s ease-in; }
+#menu.on .bit { scale: 1; transition: scale 0.6s var(--spring) var(--d); }
+#menu .bit i { display: block; width: 100%; height: 100%; background: var(--c); clip-path: var(--p); animation: menu-drift var(--t) linear infinite alternate; }
+@keyframes menu-drift { from { transform: translate(-3vw, 2.5vh) rotate(-16deg); } to { transform: translate(3vw, -2.5vh) rotate(20deg); } }
+
+#menu .line {
+  position: absolute; left: var(--x); top: var(--y); font-size: calc(var(--f) * var(--s)); line-height: 1; white-space: nowrap;
+  letter-spacing: -0.06em; transform-origin: 0 50%; cursor: pointer;
+  transform: translateX(90vw) rotate(calc(var(--r) + 16deg)) skewX(-34deg) scaleX(0.84);
+  transition: transform 0.26s cubic-bezier(0.6, 0, 0.9, 0.4) calc(var(--i) * 0.035s);
+}
+#menu.on .line { transform: rotate(var(--r)) skewX(-13deg) scaleX(0.84); transition: transform 0.72s var(--spring) calc(0.2s + var(--i) * 0.075s); }
+#menu.on.ready .line { transition: transform 0.42s var(--spring); }
+#menu.on.ready .line.sel { transform: translateX(-0.05em) rotate(calc(var(--r) - 1.5deg)) skewX(-13deg) scaleX(0.84) scale(1.1); }
+/* 고른 줄의 조각이 이웃 글자를 가리지 않게, 안 고른 줄이 위로 온다 */
+#menu .line { z-index: 1; }
+#menu .line.sel { z-index: 0; }
+
+#menu .txt { display: block; position: relative; color: var(--col); }
+#menu .sel .txt { color: #ff3f35; }
+#menu b { display: inline-block; font-weight: 400; }
+/* 고르면 글자가 차례로 통통 */
+#menu.on .sel b { animation: menu-hop 0.42s var(--spring) calc(var(--n) * 0.028s) backwards; }
+@keyframes menu-hop { from { transform: translateY(0.12em) scale(1.12, 0.76); } to { transform: none; } }
+
+/* 고른 줄에 오른쪽에서 꽂히는 조각. 같은 글자를 겹쳐 두고 조각 모양으로 잘라 겹친 데만 색이 뒤집힌다 */
+#menu .cut, #menu .under { position: absolute; inset: -0.2em -1.1em -0.26em -0.34em; pointer-events: none; transition: clip-path 0.13s ease-in; }
+#menu .under { background: #fff7e0; clip-path: polygon(100% 0, 100% 0, 100% 0); }
+#menu .cut { background: #ffd83d; clip-path: polygon(100% 30%, 100% 30%, 100% 30%); }
+#menu .cut .txt { position: absolute; left: 0.34em; top: 0.2em; color: #17171c; }
+#menu.on.ready .sel .under { clip-path: polygon(3.5% 88%, 100% 0, 93% 100%); transition: clip-path 0.46s var(--spring) 0.03s; }
+#menu.on.ready .sel .cut { clip-path: polygon(7% 78%, 97% 9%, 90.5% 91%); transition: clip-path 0.4s var(--spring); }
+
+/* 아직 갈 곳이 없는 줄: 도리도리 */
+#menu .line.no .txt { animation: menu-no 0.36s; }
+@keyframes menu-no { 20% { translate: -0.12em; } 45% { translate: 0.1em; } 70% { translate: -0.05em; } 100% { translate: 0; } }
+/* 골랐다: 꾹 눌렸다 놓임 */
+#menu .line.hit .txt, #menu .line.hit .under { animation: menu-hit 0.3s; }
+@keyframes menu-hit { 30% { scale: 0.9; } 65% { scale: 1.07; } 100% { scale: 1; } }

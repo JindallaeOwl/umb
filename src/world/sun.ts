@@ -288,6 +288,8 @@ const EX = 0.33, EY = 0.12, ERX = 0.2, ERY = 0.175, RIM = 0.035;
 const SUNY = new THREE.Color(0xffd83d);
 const MOUTH_IN = new THREE.Color(0x5a1a1f);
 type Expr = 'base' | 'blink' | 'surprise' | 'sleepy' | 'look' | 'cool' | 'grin' | 'pout' | 'shock' | 'hurt';
+/** 일시정지 메뉴에서 짓는 표정 */
+export type SunFace = Expr;
 const ALL: Expr[] = ['base', 'blink', 'surprise', 'sleepy', 'look', 'cool', 'grin', 'pout', 'shock', 'hurt'];
 const FUN: Expr[] = ['sleepy', 'look', 'grin', 'pout', 'shock'];
 
@@ -573,13 +575,20 @@ export class Sun {
     if (this.gState === 'on' || this.gState === 'in') ((this.gState = 'out'), (this.gT = 0));
   }
 
+  /** 톡 건드린 듯 통통(메뉴에서 다른 줄을 고를 때) */
+  nudge() {
+    this.bounceT = 0;
+    this.bounceA = 0.06;
+  }
+
+  // menu: 일시정지 중. at(고른 줄의 자리)을 눈이 먼저 보고 얼굴이 뒤따라 돌아간다. 표정도 정해 준 것만
   // target: 눈으로 쫓을 것(날아가는 인형). 없으면 플레이어(카메라). alarm: 인형이 세게 날아가는 중 → 놀람
-  update(dt: number, camera: THREE.Camera, target?: THREE.Vector3, alarm = false) {
+  update(dt: number, camera: THREE.Camera, target?: THREE.Vector3, alarm = false, menu?: { at: THREE.Vector3; face: SunFace }) {
     this.t += dt;
     // 얼굴은 플레이어 쪽으로 천천히 돌린다(자리는 고정)
-    _m.lookAt(camera.position, this.group.position, UP);
+    _m.lookAt(menu ? _s.copy(camera.position).lerp(menu.at, 0.36) : camera.position, this.group.position, UP);
     _q.setFromRotationMatrix(_m);
-    this.group.quaternion.slerp(_q, 1 - Math.exp(-dt * 2));
+    this.group.quaternion.slerp(_q, 1 - Math.exp(-dt * (menu ? 5 : 2)));
     this.rays.rotation.z = -this.t * 0.12; // 보는 사람 기준 시계방향, 천천히
     // 표면 물결: 맞은 자리는 월드에 고정(얼굴은 플레이어 쪽으로 도니 매 프레임 태양 자체 좌표로 바꿔 넘김)
     const bu = this.ballMat.uniforms;
@@ -615,7 +624,7 @@ export class Sun {
       case 'on':
         pop = 1;
         lift = 0;
-        if (this.gT > this.onFor || alarm) ((this.gState = 'out'), (this.gT = 0)); // 놀라면 선글라스를 벗는다
+        if (this.gT > this.onFor || alarm || menu) ((this.gState = 'out'), (this.gT = 0)); // 놀라면 선글라스를 벗는다
         break;
       case 'out':
         lift = ease(Math.min(1, this.gT / 0.35));
@@ -636,7 +645,19 @@ export class Sun {
     if (alarm) this.alarmT = 1.2; // 다 날아간 뒤에도 잠깐 더
     else this.alarmT -= dt;
     this.hurtT -= dt;
-    if (this.hurtT > 0) {
+    if (menu) {
+      if (this.expr === 'blink') {
+        if (this.exprT > this.blinkEnd) this.expr = 'base';
+      } else if (this.expr !== menu.face) {
+        if (!worn) this.show(menu.face);
+        this.nextBlink = rand(1.5, 3);
+      } else if (menu.face === 'base' && this.exprT > this.nextBlink) {
+        this.expr = 'blink';
+        this.blinkEnd = this.exprT + 0.13;
+        this.nextBlink = this.exprT + rand(2, 4);
+      }
+      this.funFor = 0.4; // 닫으면 곧 평소 얼굴로
+    } else if (this.hurtT > 0) {
       if (this.expr !== 'hurt') this.show('hurt');
     } else if (this.expr === 'hurt') {
       this.show('base');
@@ -669,9 +690,9 @@ export class Sun {
     this.faces.get(this.expr)!.visible = true;
     this.pupils.visible = this.expr === 'base' || this.expr === 'look';
     // 시선: 얼굴은 플레이어 쪽으로 천천히 돌고, 눈동자는 대상 쪽으로 바로 굴린다(얼굴 기준 방향 × 배율, 끝에서 멈춤)
-    _v.copy(target ?? camera.position);
+    _v.copy(menu?.at ?? target ?? camera.position);
     this.group.worldToLocal(_v);
-    const gx = THREE.MathUtils.clamp(Math.atan2(_v.x, _v.z) * 0.6, -0.065, 0.065);
+    const gx = THREE.MathUtils.clamp(Math.atan2(_v.x, _v.z) * 0.6, menu ? -0.09 : -0.065, menu ? 0.09 : 0.065);
     const gy = THREE.MathUtils.clamp(Math.atan2(_v.y, Math.hypot(_v.x, _v.z)) * 0.6, -0.05, 0.05);
     const kk = 1 - Math.exp(-dt * 12);
     this.gaze.x += (gx - this.gaze.x) * kk;

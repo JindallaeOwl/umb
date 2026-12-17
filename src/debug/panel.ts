@@ -41,6 +41,17 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   ic.add(I, 'mood', 0, 1, 0.05);
   ic.close();
 
+  const mn = gui.addFolder('menu (Esc)');
+  const M = tuning.menu;
+  mn.add(M, 'heavy', 0.1, 1, 0.02);
+  mn.add(M, 'snap', 6, 30, 0.5);
+  mn.add(M, 'damp', 0.2, 1, 0.02);
+  mn.add(M, 'dist', 10, 40, 0.5);
+  mn.add(M, 'fov', 25, 78, 1);
+  mn.add(M, 'side', 0, 0.8, 0.02);
+  mn.add(M, 'down', -0.4, 0.4, 0.02);
+  mn.add(M, 'tilt', -15, 15, 0.5);
+
   const je = gui.addFolder('jet (F)');
   const J = tuning.jet;
   je.add(J, 'bank', 0, 2, 0.05);
@@ -375,14 +386,18 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   pl.add(p, 'mouseSensitivity', 0.0005, 0.006, 0.0001);
 
   gui.add({ reset: onReset }, 'reset');
-  for (const folder of [sl, dm, co, wa, sm, mk, pl]) folder.close();
+  for (const folder of [mn, sl, dm, co, wa, sm, mk, pl]) folder.close();
 
   return {
+    /** 열었으면 true(마우스 잠금을 푼다) */
     toggle() {
       if (gui._hidden) {
         gui.show();
         document.exitPointerLock();
-      } else gui.hide();
+        return true;
+      }
+      gui.hide();
+      return false;
     },
   };
 }

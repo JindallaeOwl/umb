@@ -32,21 +32,27 @@ export class Input {
   private lastMoveT = -1e9;
   private pending = { x: 0, y: 0, t: -1e9 };
   onLock: (() => void)[] = [];
+  /** Esc로 마우스 잠금이 풀림(브라우저가 Esc를 가로챈다) */
+  onUnlock: (() => void)[] = [];
+  /** 다음 한 번은 일부러 푸는 것(디버그 패널)이라 알리지 않는다 */
+  quiet = false;
+  private lockTry = 0;
+  private blurT = -1e9;
   onKey: ((code: string) => void)[] = [];
 
-  constructor(el: HTMLElement) {
-    el.addEventListener('click', () => {
-      if (this.locked) return;
-      // 가속 없는 원시 입력을 먼저 시도하고, 지원하지 않으면 일반 잠금으로
-      const req = el.requestPointerLock({ unadjustedMovement: true } as PointerLockOptions) as unknown as Promise<void> | undefined;
-      req?.catch?.(() => el.requestPointerLock());
-    });
+  constructor(private el: HTMLElement) {
+    el.addEventListener('click', () => void this.lock());
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === el;
       this.skipMoves = 2; // 잠금 직후 튀는 값 버리기
       this.mouseDX = this.mouseDY = 0;
       if (this.locked) this.onLock.forEach((f) => f());
-      else this.clearHeld();
+      else {
+        this.clearHeld();
+        // Esc로 풀었을 때만 알린다. 다른 창으로 나가면서 풀린 것은 초점도 같이 잃는다(순서가 들쭉날쭉해 잠깐 뒤에 본다)
+        if (!this.quiet) setTimeout(() => !this.locked && document.hasFocus() && performance.now() - this.blurT > 300 && this.onUnlock.forEach((f) => f()), 30);
+      }
+      this.quiet = false;
     });
     window.addEventListener('focus', () => (this.skipMoves = 2));
     window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -102,7 +108,43 @@ export class Input {
       const a = KEY_MAP[e.code];
       if (a) this.up(a);
     });
-    window.addEventListener('blur', () => this.clearHeld());
+    window.addEventListener('blur', () => {
+      this.blurT = performance.now();
+      this.clearHeld();
+    });
+  }
+
+  /**
+   * 마우스를 잠근다. Esc로 푼 직후 1초쯤은 브라우저가 거절하므로 잠깐 되풀이해 본다(누른 지 몇 초 안이면 받아 준다).
+   * 가속 없는 원시 입력을 먼저 시도하고, 지원하지 않으면 일반 잠금으로
+   */
+  async lock() {
+    const my = ++this.lockTry;
+    let raw = true;
+    for (let i = 0; i < 14 && !this.locked && my === this.lockTry; i++) {
+      try {
+        await (this.el.requestPointerLock(raw ? ({ unadjustedMovement: true } as PointerLockOptions) : undefined) as unknown as Promise<void> | undefined);
+        if (i > 0 || !raw) await 0;
+      } catch (e) {
+        if (raw && (e as DOMException).name === 'NotSupportedError') {
+          raw = false;
+          continue;
+        }
+      }
+      if (!this.locked) await new Promise((r) => setTimeout(r, 120));
+    }
+    return this.locked;
+  }
+
+  /** 되풀이하던 잠금 시도를 그만둔다 */
+  cancelLock() {
+    this.lockTry++;
+  }
+
+  /** 아직 안 쓴 누름을 버린다(메뉴에서 돌아올 때) */
+  flush() {
+    this.pressed.clear();
+    this.mouseDX = this.mouseDY = 0;
   }
 
   private down(a: Action) {

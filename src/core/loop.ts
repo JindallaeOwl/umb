@@ -21,6 +21,7 @@ export class Loop {
   private slowLeft = 0;
   private slowScale = 1;
   private pendingSlow: { scale: number; time: number } | null = null;
+  paused = false; // 일시정지 메뉴: 시뮬레이션·히트스톱·슬로모가 그 자리에 멈추고 그리기만 계속한다
   timeScale = 1; // 개발용 전체 느리게 보기(디버그 패널 fx.timeScale, 개발 모드 T 키)
 
   constructor(private handlers: LoopHandlers) {}
@@ -52,7 +53,9 @@ export class Loop {
 
   private tick(realDt: number) {
     let simDt = 0;
-    if (this.hitstopLeft > 0) {
+    if (this.paused) {
+      // 그대로
+    } else if (this.hitstopLeft > 0) {
       this.hitstopLeft -= realDt;
     } else {
       if (this.pendingSlow) {

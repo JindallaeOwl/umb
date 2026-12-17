@@ -35,7 +35,9 @@ import { Impact } from './fx/impact';
 import { tuning } from './debug/tuning';
 import { setOutlines } from './render/toon';
 import { parts } from './render/parts';
-import { Sun, Clouds } from './world/sun';
+import { Sun, Clouds, type SunFace } from './world/sun';
+import { PauseMenu } from './ui/pauseMenu';
+import { SunView } from './ui/sunView';
 import { SuperPunch } from './fx/superPunch';
 import { createPanel, type Stats } from './debug/panel';
 
@@ -86,6 +88,11 @@ export class Game {
   private sfx = new Sfx();
   private impact!: Impact;
   private now = 0;
+  private menu!: PauseMenu;
+  private sunView!: SunView;
+  private pause: 'off' | 'open' | 'closing' | 'await' = 'off';
+  private menuSun = { at: new THREE.Vector3(), face: 'base' as SunFace };
+  private still: FrameInfo = { realDt: 0, simDt: 0, alpha: 0, time: 0 };
   private lastMouse = { x: 0, y: 0 };
   private crosshair = document.querySelector<HTMLDivElement>('#crosshair')!;
   private crossPop = 0;
@@ -298,15 +305,30 @@ export class Game {
     });
 
     const panel = createPanel(this.stats, () => this.reset(), () => this.superPunch.drink(), () => this.toggleFight());
-    this.input.onLock.push(() => this.sfx.resume());
+    this.input.onLock.push(() => {
+      this.sfx.resume();
+      if (this.pause === 'open') document.exitPointerLock(); // 닫다가 다시 연 사이에 늦게 잠긴 것
+    });
     this.input.onKey.push((code) => {
-      if (code === 'Backquote') panel.toggle();
+      if (code === 'Backquote') this.input.quiet = panel.toggle() && this.input.locked;
+      if (code === 'Escape' && !this.input.locked) this.openMenu(); // 잠겨 있을 땐 브라우저가 Esc를 가로채 잠금을 푼다 → onUnlock
       if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(테스트용: 캔 없이 바로)
       if (code === 'KeyG') this.toggleFight(); // 연습장 ↔ 고블린 싸움
       if (code === 'KeyI') this.incursion.on = !this.incursion.on; // 하늘에 다른 지구(감상용)
       if (code === 'KeyZ') switchLevel(); // 연습장 ↔ 시험용 구역
       if (import.meta.env.DEV && code === 'KeyT') tuning.fx.timeScale = tuning.fx.timeScale < 1 ? 1 : 0.2; // 느리게 보기
     });
+
+    this.sunView = new SunView(this.phys);
+    this.menu = new PauseMenu(this.sfx, () => this.pause !== 'off');
+    this.menu.onSelect = () => this.sun.nudge();
+    this.menu.onBack = () => (this.pause === 'open' ? this.closeMenu() : this.openMenu());
+    this.menu.onChoose = (id) => {
+      if (id === 'settings') return this.menu.refuse(); // 설정 화면은 다음 단계에서
+      if (id === 'restart') this.reset();
+      this.closeMenu();
+    };
+    this.input.onUnlock.push(() => this.openMenu());
 
     this.gfx.renderer.info.autoReset = false;
     // 개발 모드에서만 자동 테스트용으로 노출
@@ -379,6 +401,38 @@ export class Game {
     if (this.brawl.on) this.brawl.stop();
     else this.brawl.on = true;
     this.reset();
+  }
+
+  private openMenu() {
+    if (this.pause === 'open') return;
+    this.pause = 'open';
+    this.loop.paused = true;
+    this.input.cancelLock();
+    document.body.classList.remove('await');
+    this.sunView.start(this.gfx.camera.position, this.sun.center);
+    this.sfx.chargeStop();
+    this.menu.open();
+  }
+
+  // 글자가 빠지고 시점이 돌아오는 동안은 계속 멈춰 있다. 마우스까지 넘겨받은 다음에 게임이 이어진다
+  private closeMenu() {
+    this.pause = 'closing';
+    this.menu.close();
+    void this.input.lock();
+  }
+
+  private updateMenu(dt: number) {
+    this.sunView.update(dt, this.pause === 'open');
+    if (this.pause === 'open' || this.sunView.k > 0) return;
+    if (this.input.locked) {
+      this.pause = 'off';
+      this.loop.paused = false;
+      this.input.flush();
+      document.body.classList.remove('await');
+    } else if (this.pause === 'closing') {
+      this.pause = 'await'; // Esc로 닫으면 브라우저가 마우스를 바로 안 준다. 화면을 누르면 이어진다
+      document.body.classList.add('await');
+    }
   }
 
   private reset() {
@@ -684,13 +738,22 @@ export class Game {
     this.lean = damp(this.lean, want, 5, dt);
     this.cam.speedFov = damp(this.cam.speedFov, fast * J.fov, 5, dt);
     this.gfx.post.rush(fast > 0.25 ? (fast - 0.25) * 1.33 * J.lines : 0, dt);
-    this.sfx.wind(fast);
+    this.sfx.wind(this.pause === 'off' ? fast : 0);
   }
 
   private render(f: FrameInfo) {
     this.loop.timeScale = tuning.fx.timeScale; // 다음 프레임부터
+    const real = f.realDt;
+    if (this.pause !== 'off') this.updateMenu(real);
+    const paused = this.pause !== 'off', sunK = this.sunView.k;
+    if (paused) {
+      // 게임 쪽은 전부 멈춘 시간으로. 하늘(태양·구름)만 진짜 시간으로 흐른다
+      this.still.alpha = f.alpha;
+      this.still.time = f.time;
+      f = this.still;
+    }
     const mouse = this.input.takeMouse();
-    if (this.input.locked && !this.player.down) this.player.look(mouse.x, mouse.y);
+    if (this.input.locked && !this.player.down && !paused) this.player.look(mouse.x, mouse.y);
     this.brawl.update(f.realDt);
     this.lastMouse = mouse;
 
@@ -707,14 +770,29 @@ export class Game {
     this.chase.update(f.realDt, !fight && (P.jet || this.avatar.jet.open > 0.35), fight, camera.position, P.forward(_n), P.boost);
     const away = clamp((this.chase.k - 0.35) / 0.3, 0, 1);
     this.gfx.handScene.position.y -= away * 0.8;
-    this.gfx.handScene.visible = away < 1;
+    this.gfx.handScene.position.y -= Math.max(0, sunK) * 1.6;
+    this.gfx.handScene.visible = away < 1 && sunK < 0.6;
     this.avatar.update(f.simDt, P, this.eyeAt, this.chase.clear);
     this.flame.update(f.simDt, P, this.avatar.visible);
-    this.sfx.engine(P.flying, P.boost, clamp(P.vel.length() / tuning.jet.cruise, 0, 1));
+    this.sfx.engine(P.flying && !paused, P.boost, clamp(P.vel.length() / tuning.jet.cruise, 0, 1));
     // 날 때: 옆으로 움직이거나 빠르게 틀면 화면이 그쪽으로 기울고, 빠를수록 시야가 넓어진다
     this.flyFeel(f.realDt);
     camera.rotation.set(this.player.pitch * (1 - Math.abs(fall)) + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z + this.lean * (1 - this.chase.k * 0.6) + fall * 1.35, 'YXZ');
-    camera.updateMatrixWorld();
+    const fov = this.gfx.baseFov + this.cam.fovOffset();
+    if (sunK !== 0) {
+      this.sunView.apply(camera, this.sun.center, fov);
+      this.lastFov = -1;
+      const L = this.menu.look; // 고른 줄이 있는 쪽 허공(카메라 앞 9m)
+      this.menuSun.at.set(L.x, L.y, 0.5).unproject(camera).sub(camera.position).normalize().multiplyScalar(9).add(camera.position);
+      this.menuSun.face = this.menu.face;
+    } else {
+      if (Math.abs(fov - this.lastFov) > 0.01) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+        this.lastFov = fov;
+      }
+      camera.updateMatrixWorld();
+    }
     // 태양은 날아가는 인형(카메라에서 가장 먼 것)을 눈으로 쫓고, 없으면 플레이어를 본다
     // 세게(18m/s 넘게, 날리는 속도 9~36) 날아가는 인형이 있으면 놀란다
     let watch: THREE.Vector3 | undefined, far = 3, alarm = false;
@@ -725,22 +803,16 @@ export class Game {
       const v = d.capsule.linvel();
       if (v.x * v.x + v.y * v.y + v.z * v.z > 324) alarm = true;
     }
-    this.sun.update(f.simDt, camera, watch, alarm);
+    this.sun.update(paused ? real : f.simDt, camera, watch, alarm, this.pause === 'open' && sunK > 0.3 ? this.menuSun : undefined);
     this.superPunch.update(f.realDt, f.simDt, camera);
-    this.clouds.update(f.simDt);
+    this.clouds.update(paused ? real : f.simDt);
     this.incursion.update(f.simDt);
     this.clouds.mood(this.incursion.k);
     this.field.update(this.now, camera.position); // 바람도 히트스톱 동안 같이 멈춘다
-    this.sfx.listen(camera);
-    const fov = this.gfx.baseFov + this.cam.fovOffset();
-    if (Math.abs(fov - this.lastFov) > 0.01) {
-      camera.fov = fov;
-      camera.updateProjectionMatrix();
-      this.lastFov = fov;
-    }
+    if (!paused) this.sfx.listen(camera);
 
     this.hands.pitch = this.player.pitch;
-    this.hands.update(
+    if (!paused) this.hands.update(
       f.simDt,
       f.realDt,
       this.player.horizontalSpeed,
@@ -750,7 +822,7 @@ export class Game {
       this.player.vel,
       this.player.yaw,
     );
-    this.juice.update(f.simDt); // 손 다음에: 찌그러뜨릴 때 이번 프레임 손가락 위치로 캔을 민다
+    if (!paused) this.juice.update(f.simDt); // 손 다음에: 찌그러뜨릴 때 이번 프레임 손가락 위치로 캔을 민다
     setOutlines(tuning.fx.outlines);
     this.gfx.applyLook(tuning.look);
     this.gfx.applyMood(this.incursion.k, tuning.incursion.mood, camera.position.y);
@@ -775,8 +847,8 @@ export class Game {
     this.crosshair.style.transform = `scale(${1 + this.crossPop})`;
 
     this.gfx.renderer.info.reset();
-    this.gfx.render(f.realDt);
-    this.updateStats(f.realDt);
+    this.gfx.render(real);
+    this.updateStats(real);
   }
 
   private updateStats(dt: number) {
