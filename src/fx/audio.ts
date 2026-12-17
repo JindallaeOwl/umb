@@ -17,7 +17,7 @@ const FILES = import.meta.glob('../assets/sfx/*/*.{ogg,mp3,wav}', { eager: true,
 export type WallSound = 'plaster' | 'brick' | 'wood';
 export type SfxEvent =
   | `${WallSound}${'break' | 'land'}`
-  | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly' | 'pop' | 'canhiss' | 'canclick' | 'canclack' | 'gulp' | 'canclang';
+  | 'slap' | 'punch' | 'thud' | 'slam' | 'boom' | 'crash' | 'whoosh' | 'swing' | 'grab' | 'ding' | 'fly' | 'pop' | 'canhiss' | 'canclick' | 'canclack' | 'gulp' | 'canclang' | 'enginelow' | 'engineroar';
 
 const smooth = (a: number, b: number, x: number) => {
   const k = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -92,6 +92,8 @@ export class Sfx {
     const nd = this.noise.getChannelData(0);
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     this.loadFiles(ctx);
+    // 다른 탭으로 가면 게임이 멈추는데 엔진·바람 소리만 계속 울리지 않게
+    document.addEventListener('visibilitychange', () => (document.hidden ? ctx.suspend() : ctx.resume()));
   }
 
   // 첫 클릭 때 한 번만 전부 불러와 디코딩해 둔다 (플레이 중에는 버퍼를 재사용)
@@ -386,6 +388,53 @@ export class Sfx {
     const t = ctx.currentTime, on = tuning.fx.sound ? 1 : 0;
     this.windN.band.frequency.setTargetAtTime((260 + k * 800) * rand(0.95, 1.05), t, 0.12);
     this.windN.gain.gain.setTargetAtTime(on * k * k * tuning.jet.wind, t, 0.1);
+  }
+
+  // 로켓 엔진: 낮은 우르릉(녹음)은 늘 깔리고, 불길이 터지는 중간 소리는 부스트할수록 커지고 또렷해진다
+  private eng: { low: GainNode; roar: GainNode; open: BiquadFilterNode; src: AudioBufferSourceNode[] } | null = null;
+  engine(on: boolean, boost: number, go: number) {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    if (!this.eng) {
+      const a = this.banks.get('enginelow')?.[0], b = this.banks.get('engineroar')?.[0];
+      if (!on || !a || !b) return;
+      const loop = (buffer: AudioBuffer) => {
+        const s = ctx.createBufferSource();
+        s.buffer = buffer;
+        s.loop = true;
+        s.start();
+        return s;
+      };
+      const low = ctx.createGain(), roar = ctx.createGain(), open = this.filter(ctx, 'lowpass', 700, 0.5), s1 = loop(a), s2 = loop(b);
+      low.gain.value = roar.gain.value = 0;
+      this.chain(s1, low, this.master);
+      this.chain(s2, open, roar, this.master);
+      this.eng = { low, roar, open, src: [s1, s2] };
+    }
+    const t = ctx.currentTime, g = on && tuning.fx.sound ? tuning.jet.engine : 0, b = boost * (2 - boost), slow = on ? 0.09 : 0.22;
+    this.eng.low.gain.setTargetAtTime(g * (0.42 + 0.1 * go + 0.5 * b), t, slow);
+    this.eng.roar.gain.setTargetAtTime(g * (0.32 + 0.1 * go + 0.63 * b), t, slow);
+    this.eng.open.frequency.setTargetAtTime(650 + 250 * go + 3200 * b, t, 0.12);
+    this.eng.src[0].playbackRate.setTargetAtTime(0.92 + 0.3 * b, t, 0.15);
+    this.eng.src[1].playbackRate.setTargetAtTime(0.78 + 0.27 * b, t, 0.15);
+  }
+
+  // 불이 확 붙는 순간: 낮은 '훅' + 열렸다 닫히는 불길. 폭발 녹음(boom)은 벽 전용이라 쓰지 않는다
+  engineKick(k: number) {
+    const ctx = this.ready(), b = this.banks.get('engineroar')?.[0], g = tuning.jet.engine;
+    if (!ctx || g < 0.01) return;
+    const t = ctx.currentTime;
+    this.thump(ctx, t, 105, 38, g * (0.5 + k * 0.6), 0.28 + k * 0.12);
+    if (!b) return;
+    const src = ctx.createBufferSource(), f = this.filter(ctx, 'lowpass', 400, 0.5);
+    src.buffer = b;
+    src.playbackRate.value = 0.75;
+    f.frequency.setValueAtTime(400, t);
+    f.frequency.exponentialRampToValueAtTime(1200 + 2400 * k, t + 0.07);
+    f.frequency.exponentialRampToValueAtTime(350, t + 0.5);
+    this.chain(src, f, this.env(ctx, g * (0.8 + k * 0.9), 0.03, 0.5, t), this.master);
+    src.start(t, Math.random() * 3);
+    src.stop(t + 0.7);
   }
 
   // 차지: 고무팔을 태엽처럼 감는 소리. 녹음 없이 합성하되, 전자음 티가 나지 않게 잡음만 재료로 쓰고

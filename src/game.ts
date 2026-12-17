@@ -18,6 +18,7 @@ import { Brawl } from './enemy/brawl';
 import { Player } from './player/controller';
 import { Hands } from './player/hands';
 import { Avatar } from './player/avatar';
+import { JetFlame } from './fx/jetFlame';
 import { ChaseCam } from './player/chaseCam';
 import { JuiceCan } from './player/juice';
 import { SlapSystem } from './player/slap';
@@ -57,6 +58,7 @@ export class Game {
   private player!: Player;
   private hands!: Hands;
   private avatar!: Avatar; // 3인칭에서만 보이는 내 몸 + 제트팩
+  private flame!: JetFlame;
   private chase!: ChaseCam;
   private eyeAt = new THREE.Vector3();
   private fightT = 9; // 마지막으로 때리거나 잡은 뒤 지난 시간
@@ -123,9 +125,8 @@ export class Game {
     this.player.onDash = () => this.sfx.dash();
     // 화면은 건드리지 않는다: 시야를 확 넓혔다 되돌리고 흔들었더니 떠오르는 동안 끊겨 보였다
     this.player.onLaunch = () => {
-      this.sfx.dash();
-      const p = this.player.position;
-      if (p.y < 4) this.particles.smokeRing(_pt.set(p.x, 0.1, p.z), 12, 4);
+      this.flame.ignite();
+      this.sfx.engineKick(0.55);
     };
     this.player.onBump = (v, at) => {
       const s = clamp(v / 45, 0, 1);
@@ -164,6 +165,8 @@ export class Game {
       },
       (p, v, dt, size, age, source) => this.bloodHit(p, v, dt, size, age, source),
     );
+    this.flame = new JetFlame(scene, this.avatar.jet, this.particles);
+    this.flame.onBoost = () => this.sfx.engineKick(1);
     this.smokeFx = new SmokeFx(this.particles, this.loop);
     this.smokeFx.onPunch = (p, k) => this.sfx.airPop(p, k);
     this.walls.onTrail = (p) => this.particles.trailPuff(p, 1.3);
@@ -706,6 +709,8 @@ export class Game {
     this.gfx.handScene.position.y -= away * 0.8;
     this.gfx.handScene.visible = away < 1;
     this.avatar.update(f.simDt, P, this.eyeAt, this.chase.clear);
+    this.flame.update(f.simDt, P, this.avatar.visible);
+    this.sfx.engine(P.flying, P.boost, clamp(P.vel.length() / tuning.jet.cruise, 0, 1));
     // 날 때: 옆으로 움직이거나 빠르게 틀면 화면이 그쪽으로 기울고, 빠를수록 시야가 넓어진다
     this.flyFeel(f.realDt);
     camera.rotation.set(this.player.pitch * (1 - Math.abs(fall)) + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z + this.lean * (1 - this.chase.k * 0.6) + fall * 1.35, 'YXZ');

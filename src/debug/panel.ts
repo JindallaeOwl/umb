@@ -65,6 +65,10 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   je.add(J, 'camStay', 0, 4, 0.1);
   je.add(J, 'color', Object.keys(JET_COLORS));
   je.add(J, 'sound', 0, 2, 0.05);
+  je.add(J, 'engine', 0, 2, 0.05);
+  je.add(J, 'flame', 0, 2, 0.05);
+  je.add(J, 'smoke', 0, 3, 0.1);
+  je.add(J, 'smokeBelow', 0, 10, 0.5);
   je.close();
 
   const lk = gui.addFolder('look');

@@ -37,6 +37,10 @@ export const tuning = {
     camStay: 1.2, // 때린 뒤 1인칭에 머무는 시간
     color: 'red', // 제트팩 색 조합(jetpack.ts의 JET_COLORS)
     sound: 0.6, // 펼쳐지는 소리 크기
+    engine: 0.5, // 엔진 소리 크기
+    flame: 1, // 불줄기 길이
+    smoke: 1, // 땅 가까이에서 피는 연기 양
+    smokeBelow: 3.5, // 발이 이 높이(m)보다 낮을 때만 연기가 핀다
     ceiling: 115, // 높이 한계(우주는 3단계에서)
   },
   juice: {

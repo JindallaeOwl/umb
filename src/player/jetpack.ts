@@ -11,9 +11,9 @@ const BODY = 0, FRAME = 1, PANEL = 2, ACCENT = 3, STEEL = 4, DARK = 5;
 export const GLOW = 6;
 /** 색 조합: 분사통, 뼈대, 판, 블록, 쇠, 어두운 속, 노즐 안 불빛 */
 export const JET_COLORS: Record<string, number[]> = {
-  red: [0xe8432f, 0x2b3a78, 0xf6ead0, 0xffc22e, 0x77809a, 0x2a2c38, 0xff8a2a],
-  mint: [0x2fc4ae, 0x3d3566, 0xf6ead0, 0xff8a3c, 0x7d8496, 0x2a2c38, 0xff9a3a],
-  white: [0xf4efe4, 0x33415c, 0xff8a3c, 0x35b6e6, 0x7d8496, 0x2a2c38, 0x58d8ff],
+  red: [0xe8432f, 0x2b3a78, 0xf6ead0, 0xffc22e, 0x77809a, 0x2a2c38, 0x9fe6ff],
+  mint: [0x2fc4ae, 0x3d3566, 0xf6ead0, 0xff8a3c, 0x7d8496, 0x2a2c38, 0x9fe6ff],
+  white: [0xf4efe4, 0x33415c, 0xff8a3c, 0x35b6e6, 0x7d8496, 0x2a2c38, 0x9fe6ff],
 };
 
 const FAST = 1.7; // 공중에서 켤 때 빠르기
@@ -68,6 +68,11 @@ export class Jetpack {
     this.core = this.buildCore();
     this.sides = [1, -1].map((s) => this.buildSide(s));
     this.pose();
+  }
+
+  /** 분사통 뼈 넷(-y로 내뿜는다) */
+  get nozzles() {
+    return this.sides.flatMap((s) => s.tubes.map((t) => t.bone));
   }
 
   /** 펼쳐진 정도(0 접힘 ~ 1 다 펼침) */
@@ -140,19 +145,24 @@ export class Jetpack {
     const mast = this.bone(seg3, s, 0.17, 0.03, 0);
     P(mast, lathe([[0, 0.2], [0.003, 0.19], [0.004, 0.05], [0.007, 0.045], [0.008, 0], [0, 0]], 8), STEEL);
     P(mast, ball(0.009, 0.009, 0.009, 8), BODY, 0, 0.2);
-    // 분사통을 받치는 쇠 막대 둘
-    const rod = this.bone(seg3, s);
-    for (const y of [-0.018, 0.018]) {
-      P(rod, cyl(0.011, 0.14).rotateZ(Math.PI / 2), STEEL, 0.17, y);
-      P(rod, cyl(0.016, 0.02).rotateZ(Math.PI / 2), DARK, 0.222, y);
+    // 날개 끝 마감: 빨간 깃과 노란 등
+    const cap = box(0.085, 0.075, 0.044, 0.008), cp = cap.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < cp.count; i++) {
+      const k = clamp((cp.getX(i) + 0.0425) / 0.085, 0, 1);
+      cp.setXYZ(i, cp.getX(i), cp.getY(i) * (1 - k * 0.45) + k * 0.012, cp.getZ(i) * (1 - k * 0.4));
     }
-    const pod = this.bone(rod, s, 0.24);
-    P(pod, cyl(0.046, 0.05, 18).rotateX(Math.PI / 2), FRAME, 0, 0, 0.012);
-    P(pod, cyl(0.026, 0.02, 14).rotateX(Math.PI / 2), ACCENT, 0, 0, 0.042);
-    P(pod, box(0.12, 0.05, 0.04), FRAME, 0, 0, -0.005);
+    P(seg3, cap, BODY, 0.25);
+    P(seg3, ball(0.014, 0.014, 0.014, 8), ACCENT, 0.296, 0.012);
+    // 분사통은 날개 안쪽, 몸 바로 옆에 단다(사용자 결정). 쇠 받침이 뒤로 밀려 나오며 통을 세운다
+    const rod = this.bone(arm, s, 0.135, -0.035, 0);
+    for (const x of [-0.048, 0.048]) P(rod, cyl(0.012, 0.07).rotateX(Math.PI / 2), STEEL, x, 0.02, 0.035);
+    const pod = this.bone(rod, s, 0, 0, 0.078);
+    P(pod, box(0.165, 0.05, 0.03, 0.008), FRAME, 0, 0.02, -0.022);
+    P(pod, cyl(0.021, 0.02, 14).rotateX(Math.PI / 2), ACCENT, 0, 0.02, 0.03);
+    P(pod, box(0.03, 0.05, 0.05), FRAME, 0, 0.02, 0);
 
     const tubes = [0, 1].map((i) => {
-      const bone = this.bone(pod, s, i ? -0.052 : 0.048, i ? -0.035 : 0.02, i ? -0.03 : -0.01);
+      const bone = this.bone(pod, s, i ? 0.05 : -0.05, i ? 0.012 : -0.012, 0);
       P(bone, lathe([[0, 0.136], [0.013, 0.1345], [0.025, 0.13], [0.034, 0.121], [0.041, 0.108], [0.0455, 0.09], [0.0475, 0.065], [0.048, -0.04], [0.045, -0.05], [0.04, -0.053], [0, -0.053]], 20), BODY);
       P(bone, lathe([[0.0, 0.146], [0.011, 0.142], [0.014, 0.13], [0, 0.128]], 12), ACCENT); // 꼭지
       P(bone, lathe([[0.0465, 0.086], [0.0505, 0.083], [0.0505, 0.075], [0.047, 0.072]], 16), FRAME); // 위쪽 가는 줄
@@ -232,7 +242,7 @@ export class Jetpack {
       S.arm.rotation.set(0, -0.12 * s, (DOWN + (RISE - DOWN) * out + this.jolt * 0.8 + buzz) * s);
       S.seg2.position.x = 0.17 * span(t, 0.14, 0.26, slam) * s;
       S.seg3.position.x = (0.01 + 0.17 * span(t, 0.23, 0.35, slam)) * s;
-      S.rod.position.x = (-0.1 + 0.15 * span(t, 0.32, 0.42)) * s;
+      S.rod.position.z = -0.07 * (1 - span(t, 0.3, 0.4));
       const turn = 1 - span(t, 0.3, 0.46);
       S.pod.rotation.set(this.tilt * (1 - turn), 0, -RISE * s * (1 - turn));
       S.tubes.forEach((b, i) => {
