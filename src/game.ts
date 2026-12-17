@@ -12,6 +12,7 @@ import { WALL_KINDS, type WallSpec } from './world/wallKinds';
 import type { WallFrame } from './world/wallShared';
 import { Props, type Prop } from './world/props';
 import { Field } from './world/field';
+import { Incursion } from './world/incursion';
 import { Dummy, DUMMY_TYPES, type BodyHit } from './enemy/dummy';
 import { Brawl } from './enemy/brawl';
 import { Player } from './player/controller';
@@ -62,6 +63,7 @@ export class Game {
   private props!: Props;
   private walls!: Walls;
   private field!: Field;
+  private incursion!: Incursion;
   private sun!: Sun;
   private sunWatch = new THREE.Vector3();
   private clouds!: Clouds;
@@ -100,6 +102,7 @@ export class Game {
 
     buildArena(scene, this.phys);
     this.field = new Field(scene, level.half + level.rim);
+    this.incursion = new Incursion(scene);
     this.sun = new Sun(scene);
     this.clouds = new Clouds(scene);
     this.walls = new Walls(this.phys, scene, level.walls);
@@ -275,6 +278,7 @@ export class Game {
       if (code === 'Backquote') panel.toggle();
       if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(테스트용: 캔 없이 바로)
       if (code === 'KeyG') this.toggleFight(); // 연습장 ↔ 고블린 싸움
+      if (code === 'KeyI') this.incursion.on = !this.incursion.on; // 하늘에 다른 지구(감상용)
       if (code === 'KeyZ') switchLevel(); // 연습장 ↔ 시험용 구역
       if (import.meta.env.DEV && code === 'KeyT') tuning.fx.timeScale = tuning.fx.timeScale < 1 ? 1 : 0.2; // 느리게 보기
     });
@@ -673,6 +677,8 @@ export class Game {
     this.sun.update(f.simDt, camera, watch, alarm);
     this.superPunch.update(f.realDt, f.simDt, camera);
     this.clouds.update(f.simDt);
+    this.incursion.update(f.simDt);
+    this.clouds.mood(this.incursion.k);
     this.field.update(this.now, camera.position); // 바람도 히트스톱 동안 같이 멈춘다
     this.sfx.listen(camera);
     const fov = this.gfx.baseFov + this.cam.fovOffset();
@@ -696,6 +702,7 @@ export class Game {
     this.juice.update(f.simDt); // 손 다음에: 찌그러뜨릴 때 이번 프레임 손가락 위치로 캔을 민다
     setOutlines(tuning.fx.outlines);
     this.gfx.applyLook(tuning.look);
+    this.gfx.applyMood(this.incursion.k, tuning.incursion.mood);
     for (const d of this.dummies) {
       d.viewer = camera.position;
       d.render(f.alpha, f.simDt);

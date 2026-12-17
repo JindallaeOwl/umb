@@ -28,6 +28,18 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   zn.add({ go: switchLevel }, 'go').name('연습장 ↔ 시험용 구역 (Z)');
   zn.add({ kind: zoneKind }, 'kind', [...ZONE_KINDS]).name('건물 재질').onChange(setZoneKind);
 
+  const ic = gui.addFolder('incursion (I)');
+  const I = tuning.incursion;
+  ic.add(I, 'size', 10, 150, 1);
+  ic.add(I, 'azimuth', -180, 180, 1);
+  ic.add(I, 'height', 0, 90, 1);
+  ic.add(I, 'lat', -90, 90, 1);
+  ic.add(I, 'lon', -180, 180, 1);
+  ic.add(I, 'roll', -180, 180, 1);
+  ic.add(I, 'frontLight', 0, 2, 0.05);
+  ic.add(I, 'mood', 0, 1, 0.05);
+  ic.close();
+
   const lk = gui.addFolder('look');
   const L = tuning.look;
   lk.add({ pastel: PASTEL }, 'pastel').name('pastel (새로고침)').onChange((v: boolean) => setPalette(v));

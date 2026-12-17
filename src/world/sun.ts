@@ -765,12 +765,23 @@ const RING = 8; // 무늬마다 지평선 구름 수(×2)
 const OVER = 2; // 무늬마다 머리 위 구름 수(×2)
 const RING_SPIN = 0.004; // rad/s, 지평선 구름이 빙 도는 속도
 
+const DUSK = [0xffd9cc, 0xd9a3c4, 0x7d6bb5].map((h) => new THREE.Color(h));
+
 export class Clouds {
   private list: Cloud[] = [];
   private meshes: THREE.InstancedMesh[] = [];
   private mats: THREE.ShaderMaterial[] = [];
   private puffs: Puff[][] = [[], []];
   private holes: Hole[] = [];
+
+  /** 인커전 하늘에 맞춰 노을빛으로 물든다(0~1) */
+  mood(k: number) {
+    for (const m of this.mats) {
+      (m.uniforms.uLit.value as THREE.Color).set(0xffffff).lerp(DUSK[0], k);
+      (m.uniforms.uMid.value as THREE.Color).set(0xe3efff).lerp(DUSK[1], k);
+      (m.uniforms.uDark.value as THREE.Color).set(0x93c5fd).lerp(DUSK[2], k);
+    }
+  }
 
   constructor(scene: THREE.Scene) {
     // 위 80%는 순백, 바닥 쪽만 얇게 파스텔 하늘색(빛은 거의 위에서 + 해 쪽 조금)

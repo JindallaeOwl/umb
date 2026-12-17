@@ -1,0 +1,2 @@
+earth.png — 해안선: Natural Earth 1:50m land (퍼블릭 도메인, naturalearthdata.com), npm world-atlas로 받음
+R = 해안까지 거리(±3도), G = 메마른 정도(직접 그림), B = 도시 자리(직접 넣음)

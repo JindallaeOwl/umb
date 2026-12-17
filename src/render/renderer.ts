@@ -6,6 +6,9 @@ import { PAL } from './palette';
 import { SUN_DIR } from '../world/sun';
 import { level } from '../world/level';
 import { PostFX } from './post';
+import { HAZE } from '../world/incursion';
+
+const MOOD_SUN = new THREE.Color(0xffb08a), MOOD_SKY = new THREE.Color(0x8f7fe0);
 
 const MAX_PIXEL_RATIO = 1.5;
 // 해상도는 화면 배율 그대로(최대 1.5) 고정. 프레임 따라 자동으로 바꾸지 않는다(사용자 결정:
@@ -84,6 +87,23 @@ export class Graphics {
     this.handHemi.intensity = this.hemi.intensity * (1.2 / 1.1);
     this.handSun.color.copy(this.sun.color);
     this.handSun.intensity = this.sun.intensity * (2.2 / 2.4);
+  }
+
+  /** 인커전 동안: 안개는 하늘 지평선 색으로, 햇빛은 붉게, 그늘은 보랏빛으로(applyLook 다음에 부른다) */
+  applyMood(k: number, amount: number) {
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.set(PAL.skyHorizon).lerp(HAZE, k);
+    (this.scene.background as THREE.Color).copy(fog.color);
+    const m = k * amount;
+    if (!m) return;
+    for (const s of [this.sun, this.handSun]) {
+      s.color.lerp(MOOD_SUN, m);
+      s.intensity *= 1 - 0.2 * m;
+    }
+    for (const h of [this.hemi, this.handHemi]) {
+      h.color.lerp(MOOD_SKY, m);
+      h.intensity *= 1 - 0.25 * m;
+    }
   }
 
   private setupLights() {

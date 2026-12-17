@@ -256,6 +256,16 @@ export const tuning = {
     swell: 0.05, // 부어오르는 높이(손 길이 배율)
   },
   // 색감·명암
+  incursion: {
+    size: 96, // 하늘에서 차지하는 각도(도). 화면 세로가 78도
+    azimuth: -42, // 정면(-z)에서 오른쪽으로 몇 도
+    height: 40, // 지구 가운데의 높이(도)
+    lat: 18, // 우리를 마주 보는 자리
+    lon: 24,
+    roll: -20, // 북극 기울기
+    frontLight: 1.15, // 클수록 밤인 쪽이 줄어든다
+    mood: 0.6, // 땅의 빛이 붉게 물드는 정도
+  },
   look: {
     colored: true, // 색 있는 명암(끄면 예전 모습)
     skyColor: PASTEL ? '#c4c6f4' : '#b4b6ef', // 반구광 위쪽(위를 향한 면)
