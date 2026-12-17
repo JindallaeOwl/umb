@@ -144,7 +144,6 @@ export class LiveWall {
   private H: number; // 높이
   private end: number; // 양 끝 변의 꼬리표(기둥에 붙었나, 그냥 끝인가)
   private pw: number; // 널빤지 폭
-  private meshes: THREE.Object3D[];
   private now = 0;
   private data: Float32Array;
   private tex: THREE.DataTexture;
@@ -221,7 +220,7 @@ export class LiveWall {
     at(this.ogeo, 'normal', A.on, 3);
     at(this.ogeo, 'cell', A.oc, 1);
     this.ogeo.setIndex(new THREE.BufferAttribute(this.oidx, 1).setUsage(THREE.DynamicDrawUsage));
-    this.meshes = wallMeshes(scene, this.tex, this.geo, this.ogeo, bloodU);
+    wallMeshes(scene, this.tex, this.geo, this.ogeo, bloodU);
     this.whole();
     this.build();
   }
@@ -895,12 +894,6 @@ export class LiveWall {
     const u = (point.x - this.base.x) * this.tangent.x + (point.z - this.base.z) * this.tangent.z + this.half;
     if (u < 0 || u > face.len || point.y < 0 || point.y > this.H) return null;
     return { face, u, y: point.y, du: vel.dot(this.tangent), dv: vel.y };
-  }
-
-  /** 치우거나 다시 세운다(멀쩡할 때만) */
-  show(on: boolean) {
-    this.body.setEnabled(on);
-    for (const m of this.meshes) m.visible = on;
   }
 
   reset() {

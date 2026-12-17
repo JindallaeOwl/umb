@@ -162,7 +162,6 @@ export class Walls {
   readonly lives: (LiveWall | null)[];
   readonly cells: Cell[] = [];
   private byWall: Cell[][];
-  private hidden: boolean[]; // 치워 둔 벽
   private foot: { lo: number; hi: number; cell: number; skin: number }[][]; // 벽마다 바닥에 닿는 조각과 그 범위
   // 벽 핏자국 그림판(game이 넣어 줌)과 색. 셰이더가 조각의 제자리 좌표로 읽는다
   readonly bloodU = {
@@ -196,7 +195,6 @@ export class Walls {
     this.lives = walls.map(() => null);
     this.byWall = walls.map(() => []);
     this.foot = walls.map(() => []);
-    this.hidden = walls.map(() => false);
     const R = rng(7);
     const pos: number[] = [];
     const rpos: number[] = [];
@@ -580,7 +578,6 @@ export class Walls {
 
   /** 벽 wall의 u 자리 맨 아래 조각이 제자리에 완전히 붙어 있나. side: 앞면 1, 뒷면 -1 */
   footSolid = (wall: number, u: number, side = 1) => {
-    if (this.hidden[wall]) return false;
     const l = this.lives[wall];
     if (l) return l.footSolid(u);
     for (const f of this.foot[wall]) {
@@ -594,17 +591,6 @@ export class Walls {
   /** 벽을 따라가는 방향(월드) */
   tangent(id: number) {
     return this.frames[this.wallOf(id)].tangent;
-  }
-
-  /** 벽 하나를 치우거나 다시 세운다(부서진 채로 부르지 말 것 — reset 다음에) */
-  show(wall: number, on: boolean) {
-    if (this.hidden[wall] === !on) return;
-    this.hidden[wall] = !on;
-    this.lives[wall]?.show(on);
-    for (const c of this.byWall[wall]) {
-      c.body.setEnabled(on);
-      this.write(c, c.rest, c.quat, on ? 1 : 0, !on);
-    }
   }
 
   // 아직 벽 속이거나 바로 앞인가(그림자를 안 드리움)

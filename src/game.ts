@@ -483,7 +483,6 @@ export class Game {
     this.player.reset();
     this.props.reset();
     this.walls.reset();
-    if (level.name === 'practice') this.walls.frames.forEach((f, w) => f.back && this.walls.show(w, !this.brawl.on)); // 홀로 선 시험용 벽은 싸움에서 치운다(고블린이 아직 벽을 돌아가지 못한다)
     for (const d of this.practice) this.brawl.on ? d.park() : d.reset();
     this.superPunch.reset();
     this.particles.clear();

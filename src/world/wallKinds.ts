@@ -61,9 +61,3 @@ export function roomWalls(half: number, h: number, kinds: readonly [WallKind, Wa
 
 /** 연습장 벽 4면: 정면, 뒤, 왼쪽, 오른쪽 */
 export const PRACTICE_WALLS = ['plaster', 'old', 'brick', 'wood'] as const;
-
-/** 연습장 안에 홀로 선 시험용 벽(양쪽에서 부술 수 있나 보려고). 고블린 싸움에서는 치운다 */
-export const PRACTICE_FREE: WallDef[] = [
-  { kind: 'plaster', along: 'z', x: -6.5, z: 6.5, len: 6.5, h: 4, front: 1, posts: false, both: true, shadow: true },
-  { kind: 'brick', along: 'z', x: 6.5, z: 6.5, len: 6.5, h: 4, front: -1, posts: false, both: true, shadow: true },
-];

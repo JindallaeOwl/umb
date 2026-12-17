@@ -1,5 +1,5 @@
 import { WALL_H } from './wallShared';
-import { PRACTICE_FREE, PRACTICE_WALLS, roomWalls, WALL_KINDS, type WallDef, type WallKind } from './wallKinds';
+import { PRACTICE_WALLS, roomWalls, WALL_KINDS, type WallDef, type WallKind } from './wallKinds';
 import { PAL } from '../render/palette';
 
 // 구역 정의: 크기·벽·기둥·물건 자리를 한곳에 적는다. 나머지 코드는 여기 적힌 대로 세운다
@@ -39,7 +39,7 @@ function practice(): Level {
   const half = 13, t = 1, c = half + t / 2;
   return {
     name: 'practice', half, rim: t, solidShadow: false, guard: false,
-    walls: [...roomWalls(half, WALL_H, PRACTICE_WALLS), ...PRACTICE_FREE],
+    walls: roomWalls(half, WALL_H, PRACTICE_WALLS),
     solids: [-1, 1].flatMap((sx) => [-1, 1].map((sz): SolidBox => ({ at: [sx * c, WALL_H / 2, sz * c], size: [t, WALL_H, t], color: PAL.wall, band: PAL.band }))),
     pillars: [[-5.5, -5], [5.5, -5]],
     pillarH: WALL_H,
