@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
-import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, bloodColor, bloodDry, bloodFlow, DRY_END } from './bloodShape';
+import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, bloodColor, bloodDry, bloodFlow, DRY_END, OLD_BLOOD, RIM_COLOR } from './bloodShape';
 
 // 바닥 핏자국. 그림 텍스처 없이 셰이더에서 모양을 계산한다(가까이서 봐도 가장자리가 또렷하다).
 // - 튄 자국: 핏방울마다 하나, 전부 인스턴스 하나(드로우콜 1)
@@ -10,7 +10,7 @@ import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, bloodColor, bloodDry, bloodFlo
 //   번지는 거리에 끝이 있어 끝없이 커지지는 않는다
 // 마른 정도도 그 그림판에서 양에 따라 섞어 읽는다 → 나이가 다른 자국이 겹쳐도 경계 없이 이어지고, 마른 웅덩이에 새 피가 떨어지면 그 자리가 다시 붉어진다
 
-const MAX = 370;
+const MAX = OLD_BLOOD ? 160 : 370; // 예전 모양은 웅덩이가 없어 겹친 자국을 건너뛰지 못하니 적게
 const FADE = 1.2; // 사라지는 데 걸리는 시간(초)
 const RETIRE = 32; // 자리가 모자라면 이만큼 앞의 오래된 자국부터 미리 서서히 지운다(뚝 꺼지지 않게)
 const POOL_PPM = 50; // 웅덩이 그림판 해상도(1m당)
@@ -39,6 +39,33 @@ const vert = /* glsl */ `
   #else
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   #endif
+  }
+`;
+
+// 예전 모양: 모든 자국의 진한 테두리를 먼저 깔고(RIM) 안쪽 색을 그 위에 덮는다 → 겹친 자국이 한 웅덩이로 이어진다
+const oldFrag = /* glsl */ `
+  ${HEAD}
+  uniform float uGrow;
+  uniform vec3 uColor;
+  uniform vec3 uDry;
+  ${BLOOD_SHAPE_GLSL}
+  void main() {
+    bSEED = floor(vSplat.y + 0.5);
+    bGrow = uGrow;
+    float age = uTime - vSplat.x;
+    float fade = 1.0 - clamp((age - ${BLOOD_LIFE.toFixed(1)}) / ${FADE.toFixed(1)}, 0.0, 1.0);
+    if (fade <= 0.0) discard;
+    float d = bShape(vP / fade, age, vSplat.z);
+    float fw = min(fwidth(d), 0.04);
+  #ifdef RIM
+    vec3 col = ${RIM_COLOR};
+  #else
+    d += 0.03;
+    vec3 col = mix(uColor, uDry, bDryness(age));
+  #endif
+    float alpha = 1.0 - smoothstep(-fw, fw, d);
+    if (alpha <= 0.0) discard;
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -197,7 +224,7 @@ export class BloodSplats {
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
     };
-    this.mesh = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({ ...onFloor, vertexShader: vert, fragmentShader: splatFrag }), MAX);
+    this.mesh = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({ ...onFloor, vertexShader: vert, fragmentShader: OLD_BLOOD ? oldFrag : splatFrag }), MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;
@@ -205,6 +232,12 @@ export class BloodSplats {
       new THREE.PlaneGeometry(half * 2, half * 2).rotateX(-Math.PI / 2).translate(0, 0.0065, 0),
       new THREE.ShaderMaterial({ ...onFloor, vertexShader: poolVert, fragmentShader: poolFrag }),
     );
+    if (OLD_BLOOD) {
+      const rim = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({ ...onFloor, defines: { RIM: '' }, vertexShader: vert, fragmentShader: oldFrag }), MAX);
+      rim.instanceMatrix = this.mesh.instanceMatrix;
+      rim.frustumCulled = false;
+      this.pool = rim;
+    }
     this.pool.renderOrder = 1;
     scene.add(this.pool, this.mesh);
 
@@ -299,6 +332,7 @@ export class BloodSplats {
       anim = true;
     }
     this.mesh.visible = this.pool.visible = live;
+    if (OLD_BLOOD) return;
     if (!this.compiled) {
       // 첫 자국 때 셰이더 컴파일로 멈칫하지 않게 미리
       this.compiled = true;

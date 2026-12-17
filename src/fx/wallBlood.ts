@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
-import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, DRIP_TIME, DRY_END, bloodFlow } from './bloodShape';
+import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, DRIP_TIME, DRY_END, bloodFlow, OLD_BLOOD, RIM_COLOR, RIM_W } from './bloodShape';
 
 // 벽 핏자국: 벽 면 전부를 한 장의 '피 그림판'(렌더 타깃)에 그려 두고, 벽 셰이더가 조각의 제자리 좌표로 읽어 칠한다.
 // → 조각이 깨져 날아가도 피가 그 조각에 붙은 채 같이 날아가고, 조각 경계·면 밖으로는 절대 삐져나가지 않는다.
@@ -230,15 +230,17 @@ export class WallBlood {
 // 벽 셰이더에 끼우는 조각: 그림판을 읽어 피를 칠한다(vBlood.xy = 그림판 uv, vBlood.z = 피가 묻는 겉면이면 1 이상)
 // 바닥 핏자국처럼 조명을 받지 않은 색으로 덮는다(벽 그늘의 차가운 빛을 받으면 검붉게 탁해졌음)
 export const WALL_BLOOD_FRAG = /* glsl */ `
-  float bInA = 0.0, bDryA = 0.0;
+  float bInA = 0.0, bDryA = 0.0${OLD_BLOOD ? ', bRimA = 0.0' : ''};
   if (vBlood.z > 0.5) {
     vec4 bl = texture2D(uBloodTex, vBlood.xy);
     bDryA = clamp(bl.g / max(bl.r, 1e-4), 0.0, 1.0);
     float bd = (0.5 - bl.a) * ${WB_RAMP.toFixed(3)};
     float bfw = max(fwidth(bd), 1e-4);
-    bInA = 1.0 - smoothstep(-bfw, bfw, bd);
+    bInA = 1.0 - smoothstep(-bfw, bfw, bd${OLD_BLOOD ? ` + ${RIM_W.toFixed(4)}` : ''});
+    ${OLD_BLOOD ? 'bRimA = 1.0 - smoothstep(-bfw, bfw, bd);' : ''}
   }
 `;
 export const WALL_BLOOD_OUT = /* glsl */ `
+  ${OLD_BLOOD ? `outgoingLight = mix(outgoingLight, ${RIM_COLOR}, bRimA);` : ''}
   outgoingLight = mix(outgoingLight, mix(uBloodColor, uBloodDry, bDryA), bInA);
 `;

@@ -5,6 +5,7 @@ import type { CameraFX } from './shake';
 import type { Particles } from './particles';
 import type { Sfx, WallSound } from './audio';
 import { tuning } from '../debug/tuning';
+import { settings } from '../core/settings';
 import { clamp, lerp } from '../core/pool';
 
 export type ImpactKind = 'slap' | 'wall' | 'chain' | 'break' | 'floor';
@@ -103,7 +104,7 @@ export class Impact {
         THREE.MathUtils.clamp((s - F.bloodFrom) / Math.max(0.01, 1 - F.bloodFrom), 0, 1),
         THREE.MathUtils.clamp(((info.bruise ?? 0) - F.bloodBruise) / Math.max(0.01, F.bloodBruiseFull - F.bloodBruise), 0, 1),
       );
-      if (bleed > 0) {
+      if (bleed > 0 && settings.blood !== 'off') {
         const B = F.bloodAmount;
         p.setTag('blood', info.source ?? 0);
         p.burst('blood', m, dir, Math.round((2 + bleed * 14) * B), [2, 5 + s * 4], 0.45, [0.5, 1.0], [0.6, 1.3]);

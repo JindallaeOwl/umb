@@ -586,6 +586,10 @@ export class Dummy {
    * 핏방울이 이번 스텝(p에서 dir로 len만큼)에 몸에 닿는지. 먼저 뼈 위치로 대충 거르고, 가까울 때만 외형 거리 함수로 찾는다.
    * 처음부터 몸 속에서 출발한 방울은 무시한다
    */
+  clearBlood() {
+    this.marks.blood.clear();
+  }
+
   bloodLocate(p: THREE.Vector3, dir: THREE.Vector3, len: number): BodyHit | null {
     if (!this.root.visible || !this.body) return null;
     const bones = this.body.skeleton.bones;

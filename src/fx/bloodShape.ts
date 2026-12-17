@@ -1,7 +1,17 @@
 import * as THREE from 'three';
+import { tuning } from '../debug/tuning';
+import { settings } from '../core/settings';
 
 // 핏자국 모양(바닥·벽·기둥·사물·인형 공용)과 흘러내림. 테두리 없이 한 가지 색으로 칠하고, 마르면서 검붉어진다.
 // 쓰기 전에 bSEED(씨앗, 정수), bGrow(퍼지는 시간), bMinW(가장 가는 선의 반굵기, 반지름 1 기준)를 정한다.
+
+// 피 묘사를 '약하게'로 골랐으면 카툰식 예전 모양(둥근 덩어리·진한 테두리·웅덩이 없음) 셰이더만 만든다.
+// 시작할 때 한 번 정해지고, 바꾸면 페이지를 새로 연다(game.ts의 closeMenu). 피가 묻고 흐르고 사라지는 나머지는 두 모양이 같이 쓴다
+export const OLD_BLOOD = settings.blood === 'weak';
+if (OLD_BLOOD) Object.assign(tuning.fx, { bloodColor: '#c41f2a', bloodDry: '#a01a22', bloodCorner: 0, bloodAmount: 0.6 });
+const glslColor = (hex: number) => `vec3(${new THREE.Color(hex).toArray().map((v) => v.toFixed(5)).join(', ')})`;
+export const RIM_COLOR = glslColor(0x7e0d15); // 예전 모양의 진한 테두리 색
+export const RIM_W = 0.006; // 그 굵기(m)
 
 export const DRIP_TIME = 2.2; // 흘러내리는 데 걸리는 시간(초)
 export const BLOOD_LIFE = 40; // 이만큼 지나면 오므라들어 사라진다(초)
@@ -11,7 +21,7 @@ export const BLOOD_EXT = 1.3; // 가장 멀리 튄 점까지의 거리(반지름
 export const bloodColor = { value: new THREE.Color(0xb3141f) };
 /** 마른 피 색 */
 export const bloodDry = { value: new THREE.Color(0x7a0e16) };
-export const DRY_END = 16; // 다 마르는 때(초)
+export const DRY_END = OLD_BLOOD ? 14 : 16; // 다 마르는 때(초)
 
 /**
  * 부딪힌 속도를 모양 값 하나로 묶는다. along = 면을 따라가는 속도, into = 면에 수직인 속도(m/s)
@@ -19,38 +29,14 @@ export const DRY_END = 16; // 다 마르는 때(초)
  * - 빠를수록(세기) 줄기와 점이 많고 길다. 느리면 매끈한 방울 자국
  */
 export function bloodFlow(along: number, into: number) {
+  if (OLD_BLOOD) return Math.round(Math.min(1, along / 5) * 60) * 64; // 예전 모양은 쏠림만 쓴다
   const speed = Math.hypot(along, into);
   const lean = (along / Math.max(speed, 1e-3)) * Math.min(1, speed / 3);
   const force = Math.min(1, Math.max(0, (speed - 2.5) / 7.5));
   return Math.round(lean * 60) * 64 + Math.round(force * 60);
 }
 
-export const BLOOD_SHAPE_GLSL = /* glsl */ `
-  float bSEED;
-  float bGrow;
-  float bMinW;
-  float bH(float n) { return fract(sin(n * 12.9898 + bSEED * 78.233) * 43758.5453); }
-  float bSmin(float a, float b, float k) {
-    float r = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-    return mix(b, a, r) - k * r * (1.0 - r);
-  }
-  float bTaper(vec2 p, vec2 d, float len, float ra, float rb) {
-    float t = clamp(dot(p, d) / max(len, 1e-4), 0.0, 1.0);
-    return length(p - d * len * t) - mix(ra, rb, t);
-  }
-  float bEaseOutBack(float x) { float c = 1.6; x -= 1.0; return 1.0 + (c + 1.0) * x * x * x + c * x * x; }
-  float bEaseOut(float x) { x = clamp(x, 0.0, 1.0); return 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x); }
-
-  float bNoise(vec2 p) {
-    vec2 i = floor(p), f = p - i;
-    f = f * f * (3.0 - 2.0 * f);
-    float k = i.x + i.y * 57.0;
-    return mix(mix(bH(k), bH(k + 1.0), f.x), mix(bH(k + 57.0), bH(k + 58.0), f.x), f.y);
-  }
-
-  // 마른 정도(0 젖음 ~ 1 마름)
-  float bDryness(float age) { return smoothstep(2.0, ${DRY_END.toFixed(1)}, age); }
-
+const NEW_SHAPE = /* glsl */ `
   // 피가 튄 모양까지의 거리(안쪽이 음수). 단위: 반지름 1. flow = bloodFlow()로 묶은 속도
   // 울퉁불퉁한 덩어리 + 굵고 짧은 줄기(끝이 방울로 맺힘) + 둘레에 튄 방울 + 한쪽에 몰린 잔 파편. 길고 뾰족한 선은 과하다(사용자 지적)
   // 줄기·점은 둘레를 칸으로 나눠 가까운 세 칸만 계산한다 → 수십 개여도 싸다
@@ -143,7 +129,86 @@ export const BLOOD_SHAPE_GLSL = /* glsl */ `
     }
     return d;
   }
+`;
 
+const OLD_SHAPE = /* glsl */ `
+  // 예전 모양: 둥근 덩어리 + 끝이 동그란 굵은 가시 + 둘레 방울. 종류는 씨앗마다(웅덩이 / 튄 자국 / 끌린 자국)
+  float bShape(vec2 p, float age, float flow) {
+    float bias = floor(floor(flow + 0.5) / 64.0) / 60.0;
+    float g = clamp(age / bGrow, 0.0, 1.0);
+    float body = bEaseOutBack(g) * (1.0 + 0.15 * bEaseOut(age / 2.0));
+    float spikeG = bEaseOut((age - bGrow * 0.1) / (bGrow * 0.9));
+    float kind = bH(0.5);
+    float spiky = kind < 0.35 ? 0.15 : kind < 0.75 ? 0.75 : 0.45;
+    float drag = kind >= 0.75 ? 1.0 : 0.35;
+    vec2 q = p;
+    float st = 1.0 + bias * drag * 0.9;
+    q.x = (q.x - 0.12 * bias * drag) / st;
+    q.y *= 1.0 + bias * drag * 0.15;
+    float a = atan(q.y, q.x);
+    float r0 = (0.3 + 0.08 * bH(1.5)) * body * (1.0 + 0.1 * sin(3.0 * a + bH(1.0) * 6.28) + 0.06 * sin(5.0 * a + bH(2.0) * 6.28) + 0.03 * sin(9.0 * a + bH(2.5) * 6.28));
+    float d = length(q) - r0;
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float an = bH(fi + 200.0) * 6.2832;
+      vec2 c = vec2(cos(an), sin(an)) * r0 * (0.75 + 0.3 * bH(fi + 210.0));
+      d = bSmin(d, length(q - c) - r0 * (0.35 + 0.25 * bH(fi + 220.0)), 0.08);
+    }
+    for (int i = 0; i < 8; i++) {
+      float fi = float(i);
+      if (bH(fi + 7.0) > spiky) continue;
+      float an = (fi + bH(fi + 3.0) * 0.9) / 8.0 * 6.2832;
+      vec2 dir = vec2(cos(an), sin(an));
+      float fwd = max(dir.x, 0.0), back = max(-dir.x, 0.0);
+      float len = (0.28 + 0.45 * bH(fi + 20.0)) * (1.0 + bias * fwd * 0.8 - bias * back * 0.5) * spikeG;
+      float w = (0.045 + 0.055 * bH(fi + 40.0)) * body;
+      float sd = bTaper(p, dir, len, w * 1.2, w * 0.4);
+      float bulb = length(p - dir * len) - w * (0.9 + 0.6 * bH(fi + 60.0)) * spikeG;
+      d = bSmin(d, bSmin(sd, bulb, 0.03), 0.09);
+    }
+    float dd = 1e3;
+    float dg = bEaseOutBack(clamp((age - bGrow * 0.5) / (bGrow * 0.6), 0.0, 1.0));
+    for (int i = 0; i < 8; i++) {
+      float fi = float(i);
+      if (bH(fi + 90.0) > 0.35 + spiky * 0.6) continue;
+      float an = (bH(fi + 80.0) - 0.5) * 6.2832 * (1.0 - 0.5 * bias);
+      vec2 dir = vec2(cos(an), sin(an));
+      float dist = (0.55 + 0.38 * bH(fi + 100.0)) * (1.0 + bias * max(dir.x, 0.0) * 0.4);
+      float rr = (0.03 + 0.05 * bH(fi + 120.0)) * dg; // 바닥보다 조금 크게(벽 그림판 해상도)
+      dd = min(dd, length(p - dir * dist) - rr);
+    }
+    // 작은 방울은 테두리 없이: 안쪽으로 갈수록 거리를 크게 부풀려 테두리 폭이 거의 0이 되게 한다
+    return min(d, dd < 0.0 ? dd * 8.0 : dd);
+  }
+`;
+
+export const BLOOD_SHAPE_GLSL = /* glsl */ `
+  float bSEED;
+  float bGrow;
+  float bMinW;
+  float bH(float n) { return fract(sin(n * 12.9898 + bSEED * 78.233) * 43758.5453); }
+  float bSmin(float a, float b, float k) {
+    float r = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, r) - k * r * (1.0 - r);
+  }
+  float bTaper(vec2 p, vec2 d, float len, float ra, float rb) {
+    float t = clamp(dot(p, d) / max(len, 1e-4), 0.0, 1.0);
+    return length(p - d * len * t) - mix(ra, rb, t);
+  }
+  float bEaseOutBack(float x) { float c = 1.6; x -= 1.0; return 1.0 + (c + 1.0) * x * x * x + c * x * x; }
+  float bEaseOut(float x) { x = clamp(x, 0.0, 1.0); return 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x); }
+
+  float bNoise(vec2 p) {
+    vec2 i = floor(p), f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    float k = i.x + i.y * 57.0;
+    return mix(mix(bH(k), bH(k + 1.0), f.x), mix(bH(k + 57.0), bH(k + 58.0), f.x), f.y);
+  }
+
+  // 마른 정도(0 젖음 ~ 1 마름)
+  float bDryness(float age) { return smoothstep(2.0, ${DRY_END.toFixed(1)}, age); }
+
+  ${OLD_BLOOD ? OLD_SHAPE : NEW_SHAPE}
   // 흘러내림: 덩어리 아래쪽(-y)에서 가는 줄기가 천천히 내려온다. 살짝 구불거리며 가늘어지고 끝에만 조금 맺힌다. p·R·L 단위 m
   float bDrips(vec2 p, float d, float R, float L, float age) {
     if (L <= 0.0) return d;
@@ -152,12 +217,12 @@ export const BLOOD_SHAPE_GLSL = /* glsl */ `
       float fi = float(i);
       if (fi >= n) break;
       float x0 = (bH(fi + 310.0) - 0.5) * 0.9 * R;
-      float w = max(R * (0.022 + 0.045 * bH(fi + 320.0)), bMinW * R);
+      float w = ${OLD_BLOOD ? 'R * (0.07 + 0.05 * bH(fi + 320.0))' : 'max(R * (0.022 + 0.045 * bH(fi + 320.0)), bMinW * R)'};
       float t = bEaseOut((age - 0.25 - 0.3 * bH(fi + 330.0)) / ${DRIP_TIME.toFixed(1)});
       float len = L * (0.45 + 0.55 * bH(fi + 340.0)) * t;
-      vec2 top = vec2(x0 + (bNoise(vec2(p.y / R * 1.3, fi * 9.0 + 70.0)) - 0.5) * w * 1.6, -0.15 * R);
-      float sd = bTaper(p - top, vec2(0.0, -1.0), len + 0.15 * R, w * 1.5, w * 0.7);
-      float bulb = length(p - top - vec2(0.0, -len - 0.15 * R)) - w * 1.15 * smoothstep(0.0, 0.15, t);
+      vec2 top = vec2(x0${OLD_BLOOD ? '' : ' + (bNoise(vec2(p.y / R * 1.3, fi * 9.0 + 70.0)) - 0.5) * w * 1.6'}, -0.15 * R);
+      float sd = bTaper(p - top, vec2(0.0, -1.0), len + 0.15 * R, ${OLD_BLOOD ? 'w, w * 0.8' : 'w * 1.5, w * 0.7'});
+      float bulb = length(p - top - vec2(0.0, -len - 0.15 * R)) - w * ${OLD_BLOOD ? '1.35' : '1.15'} * smoothstep(0.0, 0.15, t);
       d = bSmin(d, min(sd, bulb), 0.02);
     }
     return d;

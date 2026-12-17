@@ -27,7 +27,7 @@ import { Particles } from './fx/particles';
 import { BloodSplats } from './fx/bloodSplats';
 import { WallBlood } from './fx/wallBlood';
 import { CornerBlood, PillarCorners, wallEdges } from './fx/cornerBlood';
-import { bloodColor, bloodDry } from './fx/bloodShape';
+import { bloodColor, bloodDry, OLD_BLOOD } from './fx/bloodShape';
 import { SmokeFx } from './fx/smokefx';
 import { Decals } from './fx/decals';
 import { Sfx } from './fx/audio';
@@ -38,6 +38,7 @@ import { parts } from './render/parts';
 import { Sun, Clouds, type SunFace } from './world/sun';
 import { PauseMenu } from './ui/pauseMenu';
 import { SunView } from './ui/sunView';
+import { openCurtain, reopen, takeReopen } from './ui/curtain';
 import { applySettings, saveSettings, settings } from './core/settings';
 import { SuperPunch } from './fx/superPunch';
 import { createPanel, type Stats } from './debug/panel';
@@ -91,7 +92,7 @@ export class Game {
   private now = 0;
   private menu!: PauseMenu;
   private sunView!: SunView;
-  private pause: 'off' | 'open' | 'closing' | 'await' = 'off';
+  private pause: 'off' | 'open' | 'closing' | 'await' | 'reopen' = 'off';
   private menuSun = { at: new THREE.Vector3(), face: 'base' as SunFace };
   private still: FrameInfo = { realDt: 0, simDt: 0, alpha: 0, time: 0 };
   private lastMouse = { x: 0, y: 0 };
@@ -113,6 +114,7 @@ export class Game {
   }
 
   async start() {
+    const again = takeReopen(); // 피 모양을 바꿔 새로 연 것이면 하던 모드
     await this.phys.init();
     const scene = this.gfx.scene;
 
@@ -329,7 +331,9 @@ export class Game {
       this.closeMenu();
     };
     this.menu.onSetting = (key) => {
-      if (key === 'res') this.gfx.setResolution(settings.res);
+      if (key === 'blood') {
+        if (settings.blood === 'off') this.clearBlood();
+      } else if (key === 'res') this.gfx.setResolution(settings.res);
       else applySettings();
       saveSettings();
     };
@@ -343,6 +347,14 @@ export class Game {
     parts.attach(this.gfx.scene);
     await this.gfx.warmup();
     this.brawl.stop(); // 시작은 연습장. 고블린은 예열까지 보이게 뒀다가 치운다
+    if (again !== null) {
+      if (again === 'fight') this.toggleFight();
+      // 새로 열면 마우스를 다시 넘겨받아야 하니, 화면을 누를 때까지 멈춰 기다린다
+      this.loop.paused = true;
+      this.pause = 'await';
+      document.body.classList.add('await');
+      requestAnimationFrame(() => openCurtain());
+    }
     this.loop.start();
   }
 
@@ -411,7 +423,7 @@ export class Game {
   }
 
   private openMenu() {
-    if (this.pause === 'open') return;
+    if (this.pause === 'open' || this.pause === 'reopen') return;
     this.pause = 'open';
     this.loop.paused = true;
     this.input.cancelLock();
@@ -425,12 +437,17 @@ export class Game {
   private closeMenu() {
     this.pause = 'closing';
     this.menu.close();
+    // 피 모양은 셰이더를 시작할 때 만들어 둔 것이라, 다른 모양을 골랐으면 장막을 닫았다 새로 연다
+    if (settings.blood !== 'off' && (settings.blood === 'weak') !== OLD_BLOOD) {
+      this.pause = 'reopen';
+      return reopen(this.brawl.on ? 'fight' : 'practice');
+    }
     void this.input.lock();
   }
 
   private updateMenu(dt: number) {
     this.sunView.update(dt, this.pause === 'open');
-    if (this.pause === 'open' || this.sunView.k > 0) return;
+    if (this.pause === 'open' || this.pause === 'reopen' || this.sunView.k > 0) return;
     if (this.input.locked) {
       this.pause = 'off';
       this.loop.paused = false;
@@ -440,6 +457,17 @@ export class Game {
       this.pause = 'await'; // Esc로 닫으면 브라우저가 마우스를 바로 안 준다. 화면을 누르면 이어진다
       document.body.classList.add('await');
     }
+  }
+
+  // 묻은 피와 날아가던 핏방울을 모두 지운다(멍·이빨·침은 그대로)
+  private clearBlood() {
+    this.particles.clearBlood();
+    this.blood.clear();
+    this.wallBlood.clear();
+    for (const b of pillarBlood) b.clear();
+    this.pillarCorners.clear();
+    this.props.clearBlood();
+    for (const d of this.dummies) d.clearBlood();
   }
 
   private reset() {

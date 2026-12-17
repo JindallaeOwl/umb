@@ -435,6 +435,10 @@ export class Props {
     for (const p of this.list) p.render(alpha, dt);
   }
 
+  clearBlood() {
+    for (const p of this.list) p.blood.clear();
+  }
+
   reset() {
     for (const p of this.list) p.reset();
   }

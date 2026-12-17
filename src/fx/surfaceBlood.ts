@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { shadeLitOnly } from '../render/toon';
 import { rand } from '../core/pool';
 import { tuning } from '../debug/tuning';
-import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, bloodColor, bloodDry, bloodFlow } from './bloodShape';
+import { BLOOD_SHAPE_GLSL, BLOOD_LIFE, BLOOD_EXT, bloodColor, bloodDry, bloodFlow, OLD_BLOOD, RIM_COLOR, RIM_W } from './bloodShape';
 
 // 기둥·상자·의자에 묻는 피: 물체 자기 좌표에 핏자국 목록을 두고, 물체 셰이더가 직접 모양을 계산해 칠한다(드로우콜 0).
 // 자기 좌표라 물체가 굴러가도, 부서져 조각이 날아가도 피가 붙은 채 따라가고, 맞은 면 밖으로는 안 나간다.
@@ -105,7 +105,7 @@ function fragBody(pos: string, nrm: string, curved: boolean) {
     ? 'dot(sn, s1.xyz) < 0.3 || abs(dot(q, s1.xyz)) > 0.6 * s0.w'
     : 'dot(sn, s1.xyz) < 0.9 || abs(dot(q, s1.xyz)) > 0.025';
   return /* glsl */ `
-  float sbInA = 0.0, sbDry = 0.0;
+  float sbInA = 0.0, sbDry = 0.0${OLD_BLOOD ? ', sbRimA = 0.0' : ''};
   if (uSbN > 0) {
     bGrow = uSbGrow;
     float bd = 1e3, wSum = 0.0, wDry = 0.0;
@@ -144,13 +144,15 @@ function fragBody(pos: string, nrm: string, curved: boolean) {
     sbDry = wDry / max(wSum, 1e-4);
     // 비스듬히 멀리서 보면 폭이 커져 번지므로 상한
     float bfw = min(max(fwidth(bd), 1e-4), 0.01);
-    sbInA = 1.0 - smoothstep(-bfw, bfw, bd);
+    sbInA = 1.0 - smoothstep(-bfw, bfw, bd${OLD_BLOOD ? ` + ${RIM_W.toFixed(4)}` : ''});
+    ${OLD_BLOOD ? 'sbRimA = 1.0 - smoothstep(-bfw, bfw, bd);' : ''}
   }
 `;
 }
 const FRAG_BODY = fragBody('vSbP', 'vSbN', false);
 // 바닥·벽 피처럼 조명을 받지 않은 색으로 덮는다
 const FRAG_OUT = /* glsl */ `
+  ${OLD_BLOOD ? `outgoingLight = mix(outgoingLight, ${RIM_COLOR}, sbRimA);` : ''}
   outgoingLight = mix(outgoingLight, mix(uSbColor, uSbDry, sbDry), sbInA);
 `;
 

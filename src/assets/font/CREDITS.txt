@@ -1,4 +1,4 @@
 menu.woff2 — Pretendard Black (Kil Hyung-jin, https://github.com/orioncactus/pretendard), SIL Open Font License 1.1 (OFL.txt)
 메뉴에 쓰는 글자만 남긴 부분 글꼴. 'Pretendard'는 예약된 이름이라 고친 파일에는 글꼴 이름을 지워 두었다. 글자를 더 쓰려면 원본에서 다시 뽑을 것:
 pyftsubset Pretendard-Black.otf --text-file=글자.txt --flavor=woff2 --layout-features='' --name-IDs='0,13,14' --output-file=menu.woff2
-들어 있는 글자: 계속하기처음부터설정정말?소리크기마우스감도해상낮음보통높자동피새모양예전끄뒤로0123456789
+들어 있는 글자: 계속하기처음부터설정정말?소리마우스감도해상낮음보통높자동피묘사끄약강하게뒤로0123456789

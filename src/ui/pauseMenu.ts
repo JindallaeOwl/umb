@@ -1,7 +1,7 @@
 import './pauseMenu.css';
 import type { Sfx } from '../fx/audio';
 import type { SunFace } from '../world/sun';
-import { RES, settings } from '../core/settings';
+import { BLOOD, RES, settings } from '../core/settings';
 
 // 일시정지 메뉴의 글자와 색 조각(DOM). 카메라가 태양으로 가는 것은 sunView.ts, 게임을 멈추는 것은 game.ts
 // 움직임은 전부 CSS가 맡고 여기서는 무엇을 골랐는지만 안다
@@ -17,7 +17,7 @@ interface Line {
   face: SunFace | (() => SunFace);
   /** 값 줄. 막대는 0~10 칸, 낱말은 왼쪽·오른쪽으로 넘긴다 */
   bar?: { key: 'sound' | 'sens'; min: number };
-  pick?: { key: 'res'; words: string[] };
+  pick?: { key: 'res' | 'blood'; vals: readonly string[]; words: string[] };
   color: string;
   x: number; // 화면 너비 %
   y: number; // 화면 높이 %
@@ -29,10 +29,11 @@ const LINES: Line[] = [
   { page: 'main', id: 'resume', label: '계속하기', face: 'base', color: '#fff7e0', x: 51, y: 11, size: 1.04, tilt: -7 },
   { page: 'main', id: 'restart', label: '처음부터', ask: '정말?', face: 'surprise', color: '#8fe3ff', x: 56, y: 37.5, size: 0.9, tilt: -3 },
   { page: 'main', id: 'settings', label: '설정', face: 'shock', color: '#fff7e0', x: 53, y: 62, size: 1.12, tilt: -9 },
-  { page: 'settings', id: 'sound', label: '소리', face: () => (settings.sound === 0 ? 'sleepy' : settings.sound === 10 ? 'surprise' : 'base'), bar: { key: 'sound', min: 0 }, color: '#fff7e0', x: 50, y: 11, size: 0.68, tilt: -6 },
-  { page: 'settings', id: 'sens', label: '감도', face: 'base', bar: { key: 'sens', min: 1 }, color: '#8fe3ff', x: 52, y: 31, size: 0.68, tilt: -4 },
-  { page: 'settings', id: 'res', label: '해상도', face: 'base', pick: { key: 'res', words: ['낮음', '보통', '높음', '자동'] }, color: '#fff7e0', x: 50, y: 52, size: 0.68, tilt: -6 },
-  { page: 'settings', id: 'back', label: '뒤로', face: 'base', color: '#8fe3ff', x: 56, y: 73, size: 0.84, tilt: -4 },
+  { page: 'settings', id: 'sound', label: '소리', face: () => (settings.sound === 0 ? 'sleepy' : settings.sound === 10 ? 'surprise' : 'base'), bar: { key: 'sound', min: 0 }, color: '#fff7e0', x: 50, y: 8, size: 0.6, tilt: -5.5 },
+  { page: 'settings', id: 'sens', label: '감도', face: 'base', bar: { key: 'sens', min: 1 }, color: '#8fe3ff', x: 52, y: 25, size: 0.6, tilt: -4 },
+  { page: 'settings', id: 'res', label: '해상도', face: 'base', pick: { key: 'res', vals: RES, words: ['낮음', '보통', '높음', '자동'] }, color: '#fff7e0', x: 49, y: 42.5, size: 0.6, tilt: -5.5 },
+  { page: 'settings', id: 'blood', label: '피 묘사', face: 'base', pick: { key: 'blood', vals: BLOOD, words: ['끄기', '약하게', '강하게'] }, color: '#8fe3ff', x: 52, y: 60, size: 0.6, tilt: -4 },
+  { page: 'settings', id: 'back', label: '뒤로', face: 'base', color: '#fff7e0', x: 57, y: 77.5, size: 0.72, tilt: -4.5 },
 ];
 
 // 떠다니는 조각: x·y(%), 크기(vh), 색, 모양
@@ -41,6 +42,9 @@ const BITS: [number, number, number, number, string][] = [
   [95, 3, 12, 9, '#ffd83d'], [94, 34, 8, 12, '#ff6a5c'], [44, 88, 15, 8, '#ffd83d'], [70, 89, 9, 9, '#8fe3ff'],
   [60, 3, 7, 7, '#8fe3ff'], [90, 78, 16, 13, '#ff6a5c'], [41, 6, 6, 8, '#ff6a5c'], [84, 68, 6, 6, '#fff7e0'],
 ];
+
+/** 글자마다 따로 통통 튀게 나눈다 */
+const letters = (s: string) => [...s].map((c, n) => `<b style="--n:${n}">${c === ' ' ? '&nbsp;' : c}</b>`).join('');
 
 /** 감쇠 스프링을 CSS linear()로: 지나쳤다가 쫀득하게 달라붙는다 */
 function springEase(over: number, swings: number) {
@@ -62,7 +66,7 @@ export class PauseMenu {
   onBack: () => void = () => {};
   onSelect: () => void = () => {};
   /** 설정 값이 바뀜(settings에는 이미 들어가 있다) */
-  onSetting: (key: 'sound' | 'sens' | 'res') => void = () => {};
+  onSetting: (key: 'sound' | 'sens' | 'res' | 'blood') => void = () => {};
   private page: Page = 'main';
   private drag = -1; // 막대를 잡고 끄는 줄
   /** 메뉴가 떠 있는 동안 키보드를 혼자 쓴다(닫히는 동안에도 게임으로 안 샌다) */
@@ -192,7 +196,7 @@ export class PauseMenu {
 
   private write(i: number, label = LINES[i].label) {
     const L = LINES[i];
-    let t = [...label].map((c, n) => `<b style="--n:${n}">${c}</b>`).join('');
+    let t = letters(label);
     if (L.bar) t += `<span class="val bar">${'<i></i>'.repeat(10)}</span>`;
     if (L.pick) t += '<span class="val pick"><i class="l"></i><span class="word"></span><i class="r"></i></span>';
     this.lines[i].innerHTML = `<span class="under"></span><span class="txt">${t}</span><span class="cut" aria-hidden="true"><span class="txt">${t}</span></span>`;
@@ -203,7 +207,7 @@ export class PauseMenu {
   private value(i: number) {
     const { bar, pick } = LINES[i], l = this.lines[i];
     if (bar) l.querySelectorAll('.bar').forEach((b) => [...b.children].forEach((c, n) => c.classList.toggle('full', n < settings[bar.key])));
-    if (pick) l.querySelectorAll('.word').forEach((w) => (w.innerHTML = [...pick.words[RES.indexOf(settings[pick.key])]].map((c, n) => `<b style="--n:${n}">${c}</b>`).join('')));
+    if (pick) l.querySelectorAll('.word').forEach((w) => (w.innerHTML = letters(pick.words[pick.vals.indexOf(settings[pick.key])])));
   }
 
   private setBar(i: number, v: number) {
@@ -238,7 +242,8 @@ export class PauseMenu {
     const { bar, pick } = LINES[this.sel];
     if (bar) return this.setBar(this.sel, settings[bar.key] + d);
     if (!pick) return;
-    settings[pick.key] = RES[(RES.indexOf(settings[pick.key]) + d + RES.length) % RES.length];
+    const { key, vals } = pick;
+    Object.assign(settings, { [key]: vals[(vals.indexOf(settings[key]) + d + vals.length) % vals.length] });
     this.value(this.sel);
     const cls = d > 0 ? 'r' : 'l';
     this.lines[this.sel].querySelectorAll<HTMLElement>(`.pick .${cls}`).forEach((a) => {

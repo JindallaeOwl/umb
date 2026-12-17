@@ -567,6 +567,10 @@ export class Particles {
     for (const g of Object.values(this.groups)) g.update(dt);
   }
 
+  clearBlood() {
+    this.groups.blood.clear();
+  }
+
   clear() {
     for (const g of Object.values(this.groups)) g.clear();
   }
