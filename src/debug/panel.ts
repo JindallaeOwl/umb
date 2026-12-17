@@ -40,6 +40,23 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   ic.add(I, 'mood', 0, 1, 0.05);
   ic.close();
 
+  const je = gui.addFolder('jet (F)');
+  const J = tuning.jet;
+  je.add(J, 'cruise', 2, 20, 0.5);
+  je.add(J, 'boost', 10, 120, 1);
+  je.add(J, 'boostTime', 0.2, 5, 0.1);
+  je.add(J, 'grip', 0.5, 12, 0.1);
+  je.add(J, 'gripBoost', 0.5, 12, 0.1);
+  je.add(J, 'coast', 0.5, 12, 0.1);
+  je.add(J, 'dash', 5, 60, 1);
+  je.add(J, 'lift', 0, 15, 0.5);
+  je.add(J, 'bob', 0, 1, 0.02);
+  je.add(J, 'lean', 0, 3, 0.05);
+  je.add(J, 'fov', 0, 40, 1);
+  je.add(J, 'lines', 0, 1, 0.05);
+  je.add(J, 'wind', 0, 2, 0.05);
+  je.close();
+
   const lk = gui.addFolder('look');
   const L = tuning.look;
   lk.add({ pastel: PASTEL }, 'pastel').name('pastel (새로고침)').onChange((v: boolean) => setPalette(v));

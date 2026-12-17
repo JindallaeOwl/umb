@@ -118,7 +118,7 @@ export class Brawl implements GoblinWorld {
 
   claim() {
     const G = tuning.goblin;
-    if (this.gapT > 0 || this.playerDown()) return false;
+    if (this.gapT > 0 || this.playerDown() || this.player.position.y > 2.8) return false; // 머리 위로 날아가 있으면 덤비지 않는다
     let n = 0;
     for (const b of this.others) if (b.attacking) n++;
     if (n >= G.attackers) return false;

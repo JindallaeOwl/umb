@@ -160,6 +160,18 @@ export class PostFX {
     this.effect.u('uLineSeed').value = Math.random() * 100;
   }
 
+  /** 빠르게 나는 동안의 옅은 집중선(화면 가운데 기준, 선 자리는 초당 14번쯤만 바꾼다) */
+  rush(strength: number, realDt: number) {
+    if (strength <= 0) return;
+    if (this.shockT >= 1) (this.effect.u('uCenter').value as THREE.Vector2).set(0.5, 0.5);
+    this.lines = Math.max(this.lines, strength);
+    this.rushT -= realDt;
+    if (this.rushT > 0) return;
+    this.rushT = 0.07;
+    this.effect.u('uLineSeed').value = Math.random() * 100;
+  }
+  private rushT = 0;
+
   update(realDt: number, aspect: number) {
     const e = this.effect;
     e.u('uAspect').value = aspect;

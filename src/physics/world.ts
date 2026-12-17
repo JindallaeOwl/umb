@@ -11,6 +11,7 @@ export const G = {
   PROP: 1 << 4,
   DEBRIS: 1 << 5,
   WALL: 1 << 6, // 붙어 있는 벽 조각(고정물과 같지만, 무너지는 조각이 벽만 통과하고 바닥에는 닿게 따로 둔다)
+  GUARD: 1 << 8, // 담장 위 투명 벽: 걸어 다니는 플레이어만 막는다(제트팩을 메면 넘어간다)
   DECOR: 1 << 7, // 핏방울 판정 전용(기둥 받침 등): 어떤 몸과도 부딪히지 않고, 이 비트를 고르는 질의에만 걸린다
 } as const;
 
@@ -22,8 +23,10 @@ export const GROUPS = {
   static: groups(G.STATIC, 0xffff),
   wall: groups(G.WALL, 0xffff),
   decor: groups(G.DECOR, 0xffff),
-  guard: groups(G.STATIC, G.PLAYER), // 플레이어만 막는 투명 벽
-  player: groups(G.PLAYER, SOLID | G.DUMMY | G.PROP),
+  guard: groups(G.GUARD, G.PLAYER), // 플레이어만 막는 투명 벽
+  edge: groups(G.STATIC, 0xffff & ~G.PLAYER), // 들판 가장자리 투명 벽: 플레이어는 지나간다
+  player: groups(G.PLAYER, SOLID | G.DUMMY | G.PROP | G.GUARD),
+  playerJet: groups(G.PLAYER, SOLID | G.DUMMY | G.PROP),
   dummy: groups(G.DUMMY, SOLID | G.DUMMY | G.PLAYER | G.PROP | G.RAGDOLL),
   dummyHeld: groups(G.DUMMY, SOLID | G.PROP | G.RAGDOLL),
   // 필살 한 방에 날아가는 중: 기둥·바닥(고정물)은 통과하고 벽 조각·사물·인형에만 부딪힌다(기둥에 막혀 멈춰 있었음)

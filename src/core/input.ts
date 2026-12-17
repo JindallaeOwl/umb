@@ -1,7 +1,7 @@
 // 입력. 버튼 배치는 여기서만 바꾼다.
 // 눌림/뗌은 게임 스텝이 소비할 때까지 남겨 둔다(히트스톱 중 입력도 버퍼에 남는다).
 
-export type Action = 'slap' | 'grab' | 'jump' | 'dash' | 'reset' | 'item';
+export type Action = 'slap' | 'grab' | 'jump' | 'dash' | 'reset' | 'item' | 'jet';
 
 const MOUSE_MAP: Record<number, Action> = {
   2: 'slap', // 우클릭
@@ -13,10 +13,10 @@ const KEY_MAP: Record<string, Action> = {
   ShiftLeft: 'dash',
   ShiftRight: 'dash',
   KeyR: 'reset',
+  KeyF: 'jet', // 제트팩 메기·벗기
   Digit1: 'item', // 쥬스 캔 꺼내기·집어넣기
   // 트랙패드용: 마우스 버튼과 똑같이 누르고 있는 동안 유지된다(차지·던지기도 동일)
   KeyQ: 'grab', // 멱살 잡기 (떼면 던지기)
-  KeyF: 'grab', // 같은 동작의 대체 키(써 보고 편한 쪽만 남길 것)
   KeyE: 'slap', // 싸대기 (잡은 채 꾹 누르면 차지)
 };
 

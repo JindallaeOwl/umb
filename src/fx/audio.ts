@@ -367,6 +367,27 @@ export class Sfx {
     if (s > 0.6) this.sample('swing', 0.2 + s * 0.2, 0.42, { rateTo: 1.05, at: t + 0.09 });
   }
 
+  // 귀를 스치는 바람(k = 0~1 속도). 계속 도는 잡음 하나의 크기와 필터만 움직인다
+  private windN: { band: BiquadFilterNode; gain: GainNode } | null = null;
+  wind(k: number) {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    if (!this.windN) {
+      if (k <= 0) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      const band = this.filter(ctx, 'bandpass', 300, 0.6), gain = ctx.createGain();
+      gain.gain.value = 0;
+      this.chain(src, band, gain, this.master);
+      src.start();
+      this.windN = { band, gain };
+    }
+    const t = ctx.currentTime, on = tuning.fx.sound ? 1 : 0;
+    this.windN.band.frequency.setTargetAtTime((260 + k * 800) * rand(0.95, 1.05), t, 0.12);
+    this.windN.gain.gain.setTargetAtTime(on * k * k * tuning.jet.wind, t, 0.1);
+  }
+
   // 차지: 고무팔을 태엽처럼 감는 소리. 녹음 없이 합성하되, 전자음 티가 나지 않게 잡음만 재료로 쓰고
   // 간격·음색을 매번 조금씩 흔든다.
   //   '끼릭끼릭': 짧은 잡음 딸깍을 반복, 모을수록 빨라진다

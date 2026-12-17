@@ -39,7 +39,7 @@ export class Graphics {
     this.scene.background = new THREE.Color(PAL.skyHorizon);
     this.scene.fog = new THREE.Fog(PAL.skyHorizon, 40, 110);
 
-    this.camera = new THREE.PerspectiveCamera(this.baseFov, innerWidth / innerHeight, 0.05, 200); // 지평선 구름까지
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, innerWidth / innerHeight, 0.05, 360); // 들판 끝까지 날아가도 태양·구름이 보이게
     this.handCamera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.01, 5);
 
     this.setupLights();
@@ -90,8 +90,11 @@ export class Graphics {
   }
 
   /** 인커전 동안: 안개는 하늘 지평선 색으로, 햇빛은 붉게, 그늘은 보랏빛으로(applyLook 다음에 부른다) */
-  applyMood(k: number, amount: number) {
+  applyMood(k: number, amount: number, height = 0) {
     const fog = this.scene.fog as THREE.Fog;
+    const up = Math.min(1, Math.max(0, height - 4) / 60); // 높이 올라가면 멀리까지 보인다
+    fog.near = 40 + 50 * up;
+    fog.far = 110 + 150 * up;
     fog.color.set(PAL.skyHorizon).lerp(HAZE, k);
     (this.scene.background as THREE.Color).copy(fog.color);
     const m = k * amount;

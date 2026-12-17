@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Loop, type FrameInfo } from './core/loop';
 import { Input } from './core/input';
-import { clamp, rand } from './core/pool';
+import { clamp, damp, rand } from './core/pool';
 import { Graphics } from './render/renderer';
 import { Physics, RAPIER, G, groups, type Owner } from './physics/world';
 import { buildArena, ARENA_HALF, pillarBlood, PILLAR_BASE, PILLAR_BASE_H } from './world/arena';
@@ -115,6 +115,18 @@ export class Game {
     ];
     this.player = new Player(this.phys);
     this.player.onDash = () => this.sfx.dash();
+    // 화면은 건드리지 않는다: 시야를 확 넓혔다 되돌리고 흔들었더니 떠오르는 동안 끊겨 보였다
+    this.player.onJet = () => {
+      this.sfx.dash();
+      const p = this.player.position;
+      if (p.y < 4) this.particles.smokeRing(_pt.set(p.x, 0.1, p.z), 12, 4);
+    };
+    this.player.onBump = (v, at) => {
+      const s = clamp(v / 45, 0, 1);
+      this.sfx.thud(0.12 + s * 0.45, at);
+      this.cam.addTrauma(0.15 + s * 0.45);
+      this.particles.burst('smoke', at, _n.set(0, 1, 0), 4 + Math.floor(s * 8), [1, 3 + s * 3], 1, [0.3, 0.55], [0.5, 1 + s]);
+    };
     this.hands = new Hands(this.gfx.handScene);
     this.decals = new Decals(scene);
     // 방 안에 선 벽의 발치(벽 모서리에 고인 피가 읽는다)
@@ -649,6 +661,22 @@ export class Game {
   }
 
   // ── 렌더 ───────────────────────────────────
+  private lean = 0;
+  private lastYaw = 0;
+  private flyFeel(dt: number) {
+    const J = tuning.jet, P = this.player, v = P.vel;
+    const sp = P.flying ? v.length() : P.grounded ? 0 : Math.abs(v.y); // 떨어질 때도 바람
+    const fast = clamp((sp - J.cruise * 1.3) / Math.max(1, J.boost - J.cruise * 1.3), 0, 1);
+    const turn = dt > 0 ? clamp((P.yaw - this.lastYaw) / dt, -4, 4) : 0;
+    this.lastYaw = P.yaw;
+    const side = v.x * Math.cos(P.yaw) - v.z * Math.sin(P.yaw);
+    const want = P.flying ? J.lean * clamp(-side * 0.011 + turn * (0.02 + fast * 0.07), -0.4, 0.4) : 0;
+    this.lean = damp(this.lean, want, 5, dt);
+    this.cam.speedFov = damp(this.cam.speedFov, fast * J.fov, 5, dt);
+    this.gfx.post.rush(fast > 0.25 ? (fast - 0.25) * 1.33 * J.lines : 0, dt);
+    this.sfx.wind(fast);
+  }
+
   private render(f: FrameInfo) {
     this.loop.timeScale = tuning.fx.timeScale; // 다음 프레임부터
     const mouse = this.input.takeMouse();
@@ -662,7 +690,9 @@ export class Game {
     const fall = this.cam.fall; // 쓰러짐: 눈높이가 바닥 가까이 내려가며 옆으로 눕는다
     camera.position.y -= Math.abs(fall) * 1.3;
     this.gfx.handScene.position.y = -Math.abs(fall) * 0.9; // 손은 화면 밖으로 떨어진다
-    camera.rotation.set(this.player.pitch * (1 - Math.abs(fall)) + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z + fall * 1.35, 'YXZ');
+    // 날 때: 옆으로 움직이거나 빠르게 틀면 화면이 그쪽으로 기울고, 빠를수록 시야가 넓어진다
+    this.flyFeel(f.realDt);
+    camera.rotation.set(this.player.pitch * (1 - Math.abs(fall)) + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z + this.lean + fall * 1.35, 'YXZ');
     camera.updateMatrixWorld();
     // 태양은 날아가는 인형(카메라에서 가장 먼 것)을 눈으로 쫓고, 없으면 플레이어를 본다
     // 세게(18m/s 넘게, 날리는 속도 9~36) 날아가는 인형이 있으면 놀란다
@@ -702,7 +732,7 @@ export class Game {
     this.juice.update(f.simDt); // 손 다음에: 찌그러뜨릴 때 이번 프레임 손가락 위치로 캔을 민다
     setOutlines(tuning.fx.outlines);
     this.gfx.applyLook(tuning.look);
-    this.gfx.applyMood(this.incursion.k, tuning.incursion.mood);
+    this.gfx.applyMood(this.incursion.k, tuning.incursion.mood, camera.position.y);
     for (const d of this.dummies) {
       d.viewer = camera.position;
       d.render(f.alpha, f.simDt);

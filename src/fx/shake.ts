@@ -8,6 +8,8 @@ export class CameraFX {
   private fovKick = 0;
   private t = 0;
   chargeNarrow = 0;
+  /** 나는 속도로 넓어지는 시야(도) */
+  speedFov = 0;
   /** 쓰러진 정도(0 서 있음 ~ 1 옆으로 누움): game.ts가 카메라에 얹는다 */
   fall = 0;
   // 맞아서 움찔: 앞뒤(x)·좌우(z) 꺾임 스프링
@@ -52,6 +54,6 @@ export class CameraFX {
   }
 
   fovOffset() {
-    return this.fovKick - this.chargeNarrow * 7;
+    return this.fovKick + this.speedFov - this.chargeNarrow * 7;
   }
 }

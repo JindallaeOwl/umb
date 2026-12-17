@@ -191,6 +191,19 @@ export class Field {
   }
 }
 
+const HILLS: { x: number; z: number; w: number; h: number; d: number; a: number }[] = [];
+
+/** 그 자리 언덕의 높이(없으면 0). 언덕은 충돌체가 없어서 플레이어만 이걸로 받친다 */
+export function hillTop(x: number, z: number) {
+  let top = 0;
+  for (const H of HILLS) {
+    const dx = x - H.x, dz = z - H.z, c = Math.cos(H.a), s = Math.sin(H.a);
+    const u = (dx * c + dz * s) / H.w, v = (dz * c - dx * s) / H.d, k = 1 - u * u - v * v;
+    if (k > 0) top = Math.max(top, H.h * Math.sqrt(k) - 2);
+  }
+  return top;
+}
+
 // 먼 언덕: 반쯤 묻힌 납작한 구. 툰 명암 + 안개로 멀어 보이게. 바닥과 같은 재질이라 한 메시로 합친다
 export function hillGeometry(): THREE.BufferGeometry {
   const geos: THREE.BufferGeometry[] = [];
@@ -203,7 +216,9 @@ export function hillGeometry(): THREE.BufferGeometry {
     ico.deleteAttribute('normal');
     ico.deleteAttribute('uv');
     const g = mergeVertices(ico);
-    g.scale(w, 6 + Math.random() * 8, w * (0.6 + Math.random() * 0.4));
+    const h = 6 + Math.random() * 8, d = w * (0.6 + Math.random() * 0.4);
+    g.scale(w, h, d);
+    HILLS.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, w, h, d, a });
     g.rotateY(-a);
     g.translate(Math.cos(a) * r, -2, Math.sin(a) * r);
     g.computeVertexNormals();

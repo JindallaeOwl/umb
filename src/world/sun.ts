@@ -12,8 +12,8 @@ import grinUrl from '../assets/face/sun_grin.png?url';
 // 태양은 얼굴만 천천히 플레이어 쪽으로 돌린다. 구름은 머리 위까지 퍼져 바람 따라 계속 흐른다
 
 export const SUN_DIR = new THREE.Vector3(0.46, 0.6, -0.68).normalize(); // 방 가운데서 본 태양 방향(햇빛도 여기서 온다)
-const DIST = 90; // 방 가운데에서 태양까지
-const R = 5.2; // 태양 구 반지름(m)
+export const DIST = 90; // 방 가운데에서 태양까지
+export const R = 5.2; // 태양 구 반지름(m)
 
 const INK = new THREE.Color(0x17171c);
 const UP = new THREE.Vector3(0, 1, 0);

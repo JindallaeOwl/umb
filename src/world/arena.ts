@@ -8,7 +8,8 @@ import { FIELD_COLORS, hillGeometry } from './field';
 import { BloodSlots, bloodMat } from '../fx/surfaceBlood';
 
 export const ARENA_HALF = level.half;
-export const YARD_HALF = 34; // 벽 너머 들판에서 허수아비·플레이어가 갈 수 있는 범위(투명 벽)
+const FIELD_HALF = 420; // 들판 바닥 반폭(제트팩으로 멀리 나가도 끝이 안 보이게)
+export const YARD_HALF = 34; // 벽 너머 들판에서 허수아비가 갈 수 있는 범위(투명 벽)
 
 const C = {
   floor: PAL.floor,
@@ -24,7 +25,7 @@ function staticBox(
   size: [number, number, number],
   pos: [number, number, number],
   color: number,
-  opts: { outline?: number | false; cast?: boolean; noMesh?: boolean; pillar?: number; look?: StaticLook } = {},
+  opts: { outline?: number | false; cast?: boolean; noMesh?: boolean; pillar?: number; look?: StaticLook; groups?: number } = {},
 ) {
   if (!opts.noMesh) {
     const mesh = toonMesh(new THREE.BoxGeometry(...size), color, { outline: opts.outline ?? 0.03, cast: opts.cast ?? false });
@@ -34,7 +35,7 @@ function staticBox(
   const col = phys.world.createCollider(
     RAPIER.ColliderDesc.cuboid(size[0] / 2, size[1] / 2, size[2] / 2)
       .setTranslation(...pos)
-      .setCollisionGroups(GROUPS.static)
+      .setCollisionGroups(opts.groups ?? GROUPS.static)
       .setFriction(0.9)
       .setRestitution(0.1),
   );
@@ -55,7 +56,7 @@ export function buildArena(scene: THREE.Scene, phys: Physics) {
 
   // 바닥: 마당까지 한 충돌체. 방 바닥은 그 위에 색만 다르게 얹는다
   const Y = YARD_HALF;
-  staticBox(scene, phys, [Y * 2, 1, Y * 2], [0, -0.5, 0], C.yard, { noMesh: true });
+  staticBox(scene, phys, [FIELD_HALF * 2, 1, FIELD_HALF * 2], [0, -0.5, 0], C.yard, { noMesh: true });
   const rect = (w: number, d: number, x: number, z: number, color: number) => {
     const g = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(x, 0, z);
     g.deleteAttribute('uv'); // 언덕과 합치려면 속성이 같아야 한다
@@ -63,7 +64,7 @@ export function buildArena(scene: THREE.Scene, phys: Physics) {
   };
   // 들판 바닥은 지평선(안개 끝)까지. 방 바닥과 겹치면 멀리서 깜빡이므로 방 자리는 비우고 둘레 4장으로 깐다
   const R = H + t; // 방 바닥 반폭
-  const F = 130; // 들판 반폭
+  const F = FIELD_HALF;
   const side = F - R;
   const ground = new THREE.Mesh(
     mergeGeometries([
@@ -116,7 +117,7 @@ export function buildArena(scene: THREE.Scene, phys: Physics) {
     [[1, FH, Y * 2], [-Y - 0.5, FH / 2, 0]],
     [[1, FH, Y * 2], [Y + 0.5, FH / 2, 0]],
   ] as [[number, number, number], [number, number, number]][])
-    staticBox(scene, phys, size, pos, 0, { noMesh: true });
+    staticBox(scene, phys, size, pos, 0, { noMesh: true, groups: GROUPS.edge });
 
   // 기둥 2개 (기둥 + 받침을 한 메시로)
   const pillarGeos: THREE.BufferGeometry[] = [];

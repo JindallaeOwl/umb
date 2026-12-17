@@ -13,6 +13,23 @@ export const tuning = {
     chargeMoveScale: 0.4,
     mouseSensitivity: 0.0022,
   },
+  jet: {
+    cruise: 8.5, // 그냥 날 때 속도(m/s)
+    boost: 46, // Shift를 꾹 눌러 다 올라갔을 때
+    boostTime: 1.5, // 거기까지 걸리는 시간
+    grip: 3.2, // 방향·속도가 따라붙는 빠르기(작을수록 묵직하고 미끄러짐)
+    gripBoost: 2.1, // 부스트 중
+    coast: 2.4, // 손을 뗐을 때 멈추는 빠르기
+    dash: 24, // 공중 대시
+    lift: 2.8, // 멜 때 떠오르는 속도
+    bob: 0.16, // 제자리에 떠 있을 때 둥실거림
+    lean: 1, // 옆으로 움직이거나 틀 때 화면 기울기
+    fov: 20, // 최고 속도에서 넓어지는 시야(도)
+    lines: 0.5, // 집중선
+    wind: 0.5, // 바람 소리
+    radius: 150, // 마을에서 이만큼 멀어지면 되밀린다
+    ceiling: 115, // 높이 한계(우주는 3단계에서)
+  },
   juice: {
     drinkTime: 0.8, // 우클릭을 꾹 누르고 다 마시기까지(초)
     gulps: 3, // 그동안 꿀꺽 횟수
