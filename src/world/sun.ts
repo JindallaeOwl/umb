@@ -285,7 +285,6 @@ function lensShape(side: number) {
 // ── 얼굴 ──────────────────────────────
 // 기본: 굵은 검은 테두리의 크고 동그란 흰 눈 + 바깥쪽으로 살짝 쏠린 까만 눈동자 + 작은 미소(사용자 그림)
 const EX = 0.33, EY = 0.12, ERX = 0.2, ERY = 0.175, RIM = 0.035;
-const SUNY = new THREE.Color(0xffd83d);
 const MOUTH_IN = new THREE.Color(0x5a1a1f);
 type Expr = 'base' | 'blink' | 'surprise' | 'sleepy' | 'look' | 'cool' | 'grin' | 'pout' | 'shock' | 'hurt';
 /** 일시정지 메뉴에서 짓는 표정 */
@@ -404,15 +403,19 @@ function buildExpr(e: Expr): THREE.Mesh {
     case 'sleepy':
       // 눈꺼풀이 위 절반을 덮은 졸린 눈 + 납작한 입
       for (const sx of [-1, 1]) {
-        eyeOpen(o, sx * EX, EY);
-        pupil(o, sx * EX, EY - 0.07, sx, 0.055, 0.02, 0);
-        const lid: [number, number][] = [];
-        const rx = ERX + RIM + 0.01, ry = ERY + RIM + 0.01;
-        for (let i = 0; i <= 20; i++) {
-          const a = (i / 20) * Math.PI;
-          lid.push([sx * EX + Math.cos(a) * rx, EY - 0.01 + Math.sin(a) * ry]);
-        }
-        o.poly(lid, SUNY, 0.014);
+        // 눈꺼풀을 덧칠하지 않고 아래 절반만 그린다(노란 눈꺼풀은 태양 그늘 위에서 밝게 떠 보였음)
+        const half = (rx: number, ry: number, c: THREE.Color, lift: number) => {
+          const pts: [number, number][] = [];
+          for (let i = 0; i <= 20; i++) {
+            const a = Math.PI * (1 + i / 20);
+            pts.push([sx * EX + Math.cos(a) * rx, EY - 0.01 + Math.sin(a) * ry]);
+          }
+          for (let i = 1; i < 12; i++) pts.push([sx * EX + rx * (1 - i / 6), EY - 0.01]); // 윗변도 잘게 나눠야 구면을 따라 휜다
+          o.poly(pts, c, lift);
+        };
+        half(ERX + RIM, ERY + RIM, INK, 0.008);
+        half(ERX, ERY, WHITE, 0.01);
+        pupil(o, sx * EX, EY - 0.075, sx, 0.055, 0.02, 0);
         o.stroke([[sx * EX - ERX - RIM, EY - 0.01], [sx * EX + ERX + RIM, EY - 0.01]], 0.035, INK, 0.016);
       }
       o.stroke([[-0.05, -0.12], [0.05, -0.12]], 0.028, INK, 0.012);

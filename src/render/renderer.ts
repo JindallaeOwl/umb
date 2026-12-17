@@ -7,12 +7,14 @@ import { SUN_DIR } from '../world/sun';
 import { level } from '../world/level';
 import { PostFX } from './post';
 import { HAZE } from '../world/incursion';
+import type { Res } from '../core/settings';
 
 const MOOD_SUN = new THREE.Color(0xffb08a), MOOD_SKY = new THREE.Color(0x8f7fe0);
 
 const MAX_PIXEL_RATIO = 1.5;
-// 해상도는 화면 배율 그대로(최대 1.5) 고정. 프레임 따라 자동으로 바꾸지 않는다(사용자 결정:
-// 바뀔 때 갑자기 흐려지고 멈칫함. Iris Xe에서도 60fps 유지). 해상도 배율은 나중에 설정 창에서 고르게 할 것
+const RES_SCALE: Record<Res, number> = { low: 0.6, mid: 0.8, high: 1, auto: 1 }; // 높음 = 화면 배율 그대로
+// 해상도는 화면 배율 그대로(최대 1.5) 고정. 설정에서 고르고, 프레임 따라 자동으로 바꾸는 건 "자동"을 골랐을 때만(사용자 결정:
+// 바뀔 때 갑자기 흐려지고 멈칫함. Iris Xe에서도 60fps 유지).
 
 export class Graphics {
   readonly renderer: THREE.WebGLRenderer;
@@ -131,6 +133,48 @@ export class Graphics {
     this.handScene.add(handSun);
   }
 
+  // 설정의 해상도. 자동은 느릴 때만 한 단계씩 내린다(올리지는 않는다: 오르내리면 그때마다 흐려졌다 멈칫해서 거슬렸음)
+  private res: Res = 'high';
+  private resScale = 1;
+  private slow = { n: 0, bad: 0, sum: 0, runs: 0, skip: 0, before: 0, stop: false };
+
+  setResolution(res: Res) {
+    this.res = res;
+    Object.assign(this.slow, { n: 0, bad: 0, sum: 0, runs: 0, skip: 240, before: 0, stop: false });
+    this.scaleTo(RES_SCALE[res]);
+  }
+
+  private scaleTo(s: number) {
+    if (s === this.resScale) return;
+    this.resScale = s;
+    this.resize();
+  }
+
+  /** 게임이 도는 동안 매 프레임: 2초씩 재서 두 번 연달아 느리면(절반 가까이가 47fps 아래) 한 단계 내린다 */
+  autoResolution(dt: number) {
+    const s = this.slow;
+    if (this.res !== 'auto' || s.stop) return;
+    if (s.skip > 0) return void s.skip--; // 바꾼 직후의 멈칫은 세지 않는다
+    s.n++;
+    s.sum += dt;
+    if (dt > 0.0213) s.bad++;
+    if (s.n < 120) return;
+    const avg = s.sum / s.n, bad = s.bad / s.n > 0.4;
+    s.n = s.bad = s.sum = 0;
+    // 내렸는데도 빨라지지 않으면 해상도 탓이 아니다 → 되돌리고 그만
+    if (s.before > 0 && bad && avg > s.before * 0.93) {
+      s.stop = true;
+      return this.scaleTo(this.resScale < 0.7 ? 0.8 : 1);
+    }
+    s.before = 0;
+    s.runs = bad ? s.runs + 1 : 0;
+    if (s.runs < 2 || this.resScale < 0.7) return;
+    s.runs = 0;
+    s.before = avg;
+    s.skip = 30;
+    this.scaleTo(this.resScale > 0.9 ? 0.8 : 0.6);
+  }
+
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -138,7 +182,7 @@ export class Graphics {
     this.camera.updateProjectionMatrix();
     this.handCamera.aspect = w / h;
     this.handCamera.updateProjectionMatrix();
-    this.pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO); // 다른 모니터로 옮겼을 때
+    this.pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO) * this.resScale; // 다른 모니터로 옮겼을 때
     this.renderer.setPixelRatio(this.pixelRatio);
     this.composer.setSize(w, h);
   }

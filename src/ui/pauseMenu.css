@@ -36,9 +36,11 @@ body.await #crosshair { animation: menu-await 0.7s ease-in-out infinite alternat
   transform: translateX(90vw) rotate(calc(var(--r) + 16deg)) skewX(-34deg) scaleX(0.84);
   transition: transform 0.26s cubic-bezier(0.6, 0, 0.9, 0.4) calc(var(--i) * 0.035s);
 }
-#menu.on .line { transform: rotate(var(--r)) skewX(-13deg) scaleX(0.84); transition: transform 0.72s var(--spring) calc(0.2s + var(--i) * 0.075s); }
-#menu.on.ready .line { transition: transform 0.42s var(--spring); }
-#menu.on.ready .line.sel { transform: translateX(-0.05em) rotate(calc(var(--r) - 1.5deg)) skewX(-13deg) scaleX(0.84) scale(1.1); }
+/* 설정으로 넘어가면 첫 화면 글자는 왼쪽으로 쓸려 나간다 */
+#menu .line.past { transform: translateX(-130vw) rotate(calc(var(--r) - 10deg)) skewX(20deg) scaleX(0.84); }
+#menu.on .line.show { transform: rotate(var(--r)) skewX(-13deg) scaleX(0.84); transition: transform 0.72s var(--spring) calc(var(--wait) + var(--i) * 0.07s); }
+#menu.on.ready .line.show { transition: transform 0.42s var(--spring); }
+#menu.on.ready .line.show.sel { transform: translateX(-0.05em) rotate(calc(var(--r) - 1.5deg)) skewX(-13deg) scaleX(0.84) scale(1.1); }
 /* 고른 줄의 조각이 이웃 글자를 가리지 않게, 안 고른 줄이 위로 온다 */
 #menu .line { z-index: 1; }
 #menu .line.sel { z-index: 0; }
@@ -58,9 +60,23 @@ body.await #crosshair { animation: menu-await 0.7s ease-in-out infinite alternat
 #menu.on.ready .sel .under { clip-path: polygon(3.5% 88%, 100% 0, 93% 100%); transition: clip-path 0.46s var(--spring) 0.03s; }
 #menu.on.ready .sel .cut { clip-path: polygon(7% 78%, 97% 9%, 90.5% 91%); transition: clip-path 0.4s var(--spring); }
 
-/* 아직 갈 곳이 없는 줄: 도리도리 */
-#menu .line.no .txt { animation: menu-no 0.36s; }
-@keyframes menu-no { 20% { translate: -0.12em; } 45% { translate: 0.1em; } 70% { translate: -0.05em; } 100% { translate: 0; } }
+/* 설정 값: 비스듬한 칸 막대, 또는 양옆에 뾰족한 화살을 단 낱말 */
+#menu .val { position: relative; display: inline-flex; align-items: center; height: 1em; vertical-align: top; margin-left: 0.34em; }
+#menu .bar { gap: 0.07em; }
+#menu .bar i { width: 0.26em; height: calc(0.4em + var(--k, 0) * 0.035em); background: currentColor; opacity: 0.28; }
+#menu .bar i.full { opacity: 1; }
+#menu .bar i.tap { animation: menu-tap 0.34s var(--spring); }
+#menu .pick { gap: 0.24em; }
+#menu .pick .word { min-width: 1.7em; text-align: center; letter-spacing: -0.06em; }
+#menu .pick i { width: 0.34em; height: 0.5em; background: currentColor; }
+#menu .pick .l { clip-path: polygon(0 50%, 100% 0, 100% 100%); }
+#menu .pick .r { clip-path: polygon(100% 50%, 0 0, 0 100%); }
+#menu .pick .l.tap { animation: menu-left 0.3s var(--spring); }
+#menu .pick .r.tap { animation: menu-right 0.3s var(--spring); }
+@keyframes menu-tap { from { transform: scaleY(1.7); } }
+@keyframes menu-left { from { transform: translateX(-0.22em); } }
+@keyframes menu-right { from { transform: translateX(0.22em); } }
+
 /* 골랐다: 꾹 눌렸다 놓임 */
 #menu .line.hit .txt, #menu .line.hit .under { animation: menu-hit 0.3s; }
 @keyframes menu-hit { 30% { scale: 0.9; } 65% { scale: 1.07; } 100% { scale: 1; } }

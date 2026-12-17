@@ -38,6 +38,7 @@ import { parts } from './render/parts';
 import { Sun, Clouds, type SunFace } from './world/sun';
 import { PauseMenu } from './ui/pauseMenu';
 import { SunView } from './ui/sunView';
+import { applySettings, saveSettings, settings } from './core/settings';
 import { SuperPunch } from './fx/superPunch';
 import { createPanel, type Stats } from './debug/panel';
 
@@ -324,10 +325,16 @@ export class Game {
     this.menu.onSelect = () => this.sun.nudge();
     this.menu.onBack = () => (this.pause === 'open' ? this.closeMenu() : this.openMenu());
     this.menu.onChoose = (id) => {
-      if (id === 'settings') return this.menu.refuse(); // 설정 화면은 다음 단계에서
       if (id === 'restart') this.reset();
       this.closeMenu();
     };
+    this.menu.onSetting = (key) => {
+      if (key === 'res') this.gfx.setResolution(settings.res);
+      else applySettings();
+      saveSettings();
+    };
+    applySettings();
+    this.gfx.setResolution(settings.res);
     this.input.onUnlock.push(() => this.openMenu());
 
     this.gfx.renderer.info.autoReset = false;
@@ -847,6 +854,7 @@ export class Game {
     this.crosshair.style.transform = `scale(${1 + this.crossPop})`;
 
     this.gfx.renderer.info.reset();
+    if (!paused) this.gfx.autoResolution(real);
     this.gfx.render(real);
     this.updateStats(real);
   }
