@@ -6,11 +6,11 @@ import { GLOW, JET_COLORS, Jetpack } from './jetpack';
 import type { Player } from './controller';
 
 // 3인칭에서만 보이는 플레이어 몸(러버호스). 1인칭의 하얀 장갑·검은 팔과 같은 캐릭터.
-// 흑백의 장난꾸러기: 가르마에서 결이 퍼지는 검은 단발, 각진 소용돌이 눈, 작은 입, 멜빵바지, 투박한 부츠(사용자 결정).
+// 흑백의 장난꾸러기: 가르마에서 결이 퍼지는 검은 단발과 방울로 묶은 양갈래, 크고 까만 눈, 콧등의 옅은 그늘, 짧은 입, 멜빵바지, 투박한 부츠(사용자 결정).
 // 팔다리는 고리마다 뼈 하나를 곡선에 늘어놓은 고무호스라 어느 자세든 둥글게 휜다
 
-const SKIN = 7, INK = 8, SHIRT = 9, PANTS = 10, SHOE = 11, HAIR = 12, WHITE = 13, SOLE = 14, BLUSH = 15;
-const BODY_COLORS = [0xeceae4, 0x22222a, 0x22222a, 0xa9a9b2, 0x22222a, 0x2b2b35, 0xffffff, 0x73737e, 0xdccbc9];
+const SKIN = 7, INK = 8, SHIRT = 9, PANTS = 10, SHOE = 11, HAIR = 12, WHITE = 13, SOLE = 14, SHADE = 15;
+const BODY_COLORS = [0xeceae4, 0x22222a, 0x22222a, 0xa9a9b2, 0x22222a, 0x2b2b35, 0xffffff, 0x73737e, 0xdfdcd8];
 
 const EYE = 1.6; // 발바닥에서 1인칭 눈까지
 const MID = 0.92; // 발바닥에서 몸 가운데(회전 중심)까지
@@ -38,6 +38,8 @@ export class Avatar {
   private hair: { b: THREE.Bone; side: number }[] = []; // 바람에 날리는 머리 뭉치(오른쪽, 왼쪽, 뒤)
   private hairP = new THREE.Vector3(); // x 뒤로 날림, y 옆으로 쏠림, z 벌어짐(떨어질 때)
   private hairV = new THREE.Vector3();
+  private tuft: THREE.Bone; // 정수리에 삐죽 선 세모 머리카락
+  private tails: { b: THREE.Bone; tip: THREE.Bone; side: number }[] = []; // 양갈래
   private hairPh = 0;
   private hairT = new THREE.Vector3(); // 끝은 늦게 따라온다
   private limbs: Limb[] = [];
@@ -87,7 +89,7 @@ export class Avatar {
     const H = 0.235;
     P(this.head, skull().translate(0, H, 0), SKIN);
 
-    // 얼굴은 사용자 참고 그림처럼 아래쪽에 작게 모은다: 각진 소용돌이 눈, 조그만 입, 옅은 볼
+    // 얼굴은 사용자 참고 그림처럼: 윗변이 납작한 크고 까만 눈 + 양옆으로 내려오는 눈꺼풀 선, 콧등의 옅은 그늘, 짧은 일자 입. 코와 볼은 없다
     const flat = (g: THREE.BufferGeometry) => g.translate(0, H, 0);
     const bar = (x0: number, y0: number, x1: number, y1: number, w: number, ext = w) => {
       const l = Math.hypot(x1 - x0, y1 - y0), dx = (x1 - x0) / l, dy = (y1 - y0) / l;
@@ -98,24 +100,43 @@ export class Avatar {
     };
     this.eyes = [1, -1].map((s) => {
       const open = R.bone(this.head), shut = R.bone(this.head);
-      const X = 0.103, Y = -0.06, A = 0.036, tilt = -0.2;
-      const at = (x: number, y: number) => [s * (X + A * (x * Math.cos(tilt) - y * Math.sin(tilt))), Y + A * (x * Math.sin(tilt) + y * Math.cos(tilt))];
-      const path = [[1, -1.25], [1, 1], [-1, 1], [-1, -0.95], [0.36, -0.95], [0.36, 0.28], [-0.32, 0.28], [-0.32, -0.25]];
-      for (let k = 0; k < path.length - 1; k++) {
-        const [a, b] = at(path[k][0], path[k][1]), [c, d] = at(path[k + 1][0], path[k + 1][1]);
-        P(open, bar(a, b, c, d, k === 1 ? 0.0098 : 0.0079), INK, 0, 0, 0, true); // 윗줄은 속눈썹처럼 굵게
-      }
+      const X = 0.1, Y = -0.066;
+      P(open, flat(sheet((u, v) => {
+        const y = v * 2 - 1, w = y > 0 ? fat(y * 0.86, 2.4) : fat(y * 0.97, 2.1);
+        return onHead(s * X + u * 0.028 * w, Y + y * 0.036, 0.004);
+      }, 6, 12)), INK, 0, 0, 0, true);
+      // 눈꺼풀: 눈 위를 지나 바깥쪽으로 더 길게 내려온다
+      const lid = new THREE.CatmullRomCurve3([[-0.044, 0.012], [-0.031, 0.029], [0, 0.0365], [0.033, 0.029], [0.052, 0.002]].map(([x, y]) => new THREE.Vector3(s * (X + x), Y + y, 0)));
+      P(open, flat(sheet((u, v) => {
+        const p = lid.getPoint(v), d = lid.getTangent(v), w = 0.0048 * u * (0.45 + 0.55 * Math.sin(Math.PI * v));
+        return onHead(p.x - d.y * w, p.y + d.x * w, 0.005);
+      }, 2, 14, 0, true)), INK, 0, 0, 0, true);
       // 감은 눈: 질끈(> <)
       P(shut, bar(0.15 * s, -0.018, 0.066 * s, -0.056, 0.0095, 0.002), INK, 0, 0, 0, true);
       P(shut, bar(0.066 * s, -0.056, 0.15 * s, -0.094, 0.0095, 0.002), INK, 0, 0, 0, true);
-      P(this.head, flat(sheet((u, v) => onHead(0.122 * s + u * 0.024 * Math.sqrt(1 - (v * 2 - 1) ** 2), -0.128 + (v * 2 - 1) * 0.011, 0.003), 4, 8)), BLUSH, 0, 0, 0, true);
       return { open, shut };
     });
-    P(this.head, ball(0.009, 0.007, 0.01, 8), BLUSH, 0, H - 0.108, onHead(0, -0.108, 0).z, true); // 코
-    P(this.head, bar(-0.016, -0.158, 0.001, -0.1545, 0.0045), INK, 0, 0, 0, true); // 뾰로통한 작은 입
-    P(this.head, bar(0.001, -0.1545, 0.018, -0.159, 0.0045), INK, 0, 0, 0, true);
+    // 콧등의 옅은 그늘: 코 대신. 양 끝이 살짝 처진다
+    const dim = sheet((u, v) => onHead(u * 0.038, -0.104 - u * u * 0.012 + (v * 2 - 1) * 0.0125 * fat(u * 0.98, 2.6), 0.004), 10, 3), dp = dim.getAttribute('position'), dn = dim.getAttribute('normal');
+    for (let i = 0; i < dp.count; i++) {
+      _v.set(dp.getX(i) / RX ** 2, 0, dp.getZ(i) / RZ ** 2).normalize(); // 둘레 얼굴과 같은 명암 단계를 받게
+      dn.setXYZ(i, _v.x, _v.y, _v.z);
+    }
+    P(this.head, flat(dim), SHADE, 0, 0, 0, true);
+    P(this.head, bar(-0.012, -0.158, 0.012, -0.158, 0.0036), INK, 0, 0, 0, true); // 짧은 일자 입
 
-    // 머리카락(사용자 참고 그림): 가르마 한 점에서 결이 부챗살로 퍼지는 매끈한 겉겹 + 그 밑으로 길게 나오는 속겹. 양갈래와 귀는 없다
+    // 안경(사용자 그림): 살짝 넓은 둥근 검은 테를 콧등으로 내려썼다. 얼굴에서 조금 띄우고 아래쪽이 더 들린다
+    const GX = 0.093, GY = -0.094, GW = 0.066, GH = 0.056;
+    const wear = (x: number, y: number) => new THREE.Vector3(x, y, -0.221 - (GY + GH - y) * 0.08 + Math.max(0, Math.abs(x) - GX + GW) * 0.27); // 렌즈는 평평하게(얼굴을 따라 감으면 휘어 보임)
+    const wire = (pts: THREE.Vector3[], n: number, r: number, loop = false) => P(this.head, flat(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, loop), n, r, 6, loop)), INK, 0, 0, 0, true);
+    wire([-1, -0.5, 0, 0.5, 1].map((u) => wear(u * (GX - GW + 0.003), GY + 0.02 - u * u * 0.009)), 8, 0.0062); // 코걸이
+    for (const s of [1, -1]) {
+      wire(Array.from({ length: 16 }, (_, i) => wear(s * (GX + Math.cos((i / 16) * Math.PI * 2) * GW), GY + Math.sin((i / 16) * Math.PI * 2) * GH)), 32, 0.0068, true);
+      const hinge = wear(s * (GX + GW * 0.95), GY + 0.018);
+      wire([hinge, new THREE.Vector3(s * 0.206, GY + 0.028, -0.07), new THREE.Vector3(s * 0.222, GY + 0.05, 0.03)], 8, 0.0055); // 다리는 머리카락 속으로
+    }
+
+    // 머리카락(사용자 참고 그림): 가르마 한 점에서 결이 부챗살로 퍼지는 매끈한 겉겹 + 그 밑으로 길게 나오는 속겹. 귀는 없다
     const tips = [1, -1, 0].map((side) => {
       const b = R.bone(this.head, 1, 0, H + 0.06, 0);
       this.hair.push({ b, side });
@@ -127,6 +148,16 @@ export class Avatar {
         const a = Math.max(0, x / r), b = Math.max(0, -x / r), c = Math.max(0, z / r), sum = Math.max(1, a + b + c); // 앞머리는 거의 안 날린다
         return [(a / sum) * k, (b / sum) * k, (c / sum) * k];
       });
+
+    this.tuft = R.bone(this.head, 1, 0.012, H + HY - 0.006, -0.03);
+    P(this.tuft, tuft(), HAIR);
+    // 양갈래: 귀 높이에서 방울로 묶은 짧고 통통한 다발
+    for (const side of [1, -1]) {
+      const b = R.bone(this.head, side, 0.246, H - 0.012, 0.05), tip = R.bone(b, side, 0.05, -0.07, 0);
+      this.tails.push({ b, tip, side });
+      P(b, ball(0.027, 0.027, 0.027, 12), WHITE, 0.022, 0.016, -0.04, false, side);
+      R.soft(b, [tip], pigtail(side), HAIR, (_x, y) => [THREE.MathUtils.smoothstep(-y, 0.03, 0.17)]);
+    }
 
     const back = R.bone(this.torso, 1, 0, 0.29, 0.125);
     this.jet = new Jetpack(R, back);
@@ -279,6 +310,14 @@ export class Avatar {
       const wide = Math.max(0, p.z) * side * 0.5;
       // 단발이라 조금만 들썩인다. 얼굴 쪽으로는 파고들지 않게
       b.rotation.set(-Math.max(-0.05, p.x * 0.2 + q.x * 0.45 + w * 0.7 + (side ? 0 : p.z * 0.6)), 0, clamp(p.y * 0.15 + q.y * 0.25, -0.16, 0.16) + wide + w * 0.15);
+    }
+    // 정수리 머리카락은 뿌리만 붙어 까딱거리고, 빠르게 날면 뒤로 눕는다
+    const P1 = this.hairP, P2 = this.hairT;
+    this.tuft.rotation.set(clamp(P1.x * 0.75 + P2.x * 0.2 + Math.sin(this.hairPh) * blow * 0.5, -0.5, 1), 0, clamp(-P1.y * 0.8 - P1.z * 0.25 + Math.sin(this.hairPh * 0.8 + 1) * blow * 0.6, -0.5, 0.5));
+    for (const { b, tip, side } of this.tails) {
+      const p = this.hairP, q = this.hairT, w = Math.sin(this.hairPh * 0.9 + side) * blow;
+      b.rotation.set(-Math.max(-0.35, p.x * 0.8 + w * 0.5), 0, clamp(p.y * 0.6, -0.3, 0.3) + (Math.max(0, p.z) * 1.1 + w * 0.25) * side);
+      tip.rotation.set(-q.x * 0.5 - w * 0.8, 0, q.y * 0.5 + Math.max(0, q.z) * 0.5 * side);
     }
     this.torso.updateMatrix();
     this.limbs.forEach((L, i) => {
@@ -466,6 +505,68 @@ function mane(locks: Lock[], start: number, lift: number) {
       for (let k = 0; k < IN; k++) cell(0.5 + (k / IN) * 0.5, 0.5 + ((k + 1) / IN) * 0.5, true);
     }
   }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('hair', new THREE.Float32BufferAttribute(hair, 4));
+  return g;
+}
+
+// 정수리의 세모 머리카락(사용자 그림): 뾰족한 뿌리에서 휘어 올라가며 넓어지고 앞에서 볼 때 오른쪽으로 삐죽 뻗는다. 얇고 작게
+function tuft() {
+  const NU = 6, NV = 8, pos: number[] = [];
+  const edge = (cx: number, cy: number, x: number, y: number, t: number) => [2 * t * (1 - t) * cx + t * t * x, 2 * t * (1 - t) * cy + t * t * y];
+  const at = (i: number, j: number, side: number) => {
+    const u = i / NU, t = j / NV, l = edge(-0.008, 0.044, -0.088, 0.05, t), r = edge(0.026, 0.034, 0.008, 0.08, t), k = u * (1 - u) * 4;
+    const x = l[0] + (r[0] - l[0]) * u, y = l[1] + (r[1] - l[1]) * u - 0.009 * k * t ** 4;
+    return [x, y, x * x * 3.2 + side * (0.002 + 0.006 * k * Math.sin(Math.PI * Math.min(1, 0.15 + t * 0.75)))]; // 끝은 뒤로 살짝 말린다
+  };
+  const quad = (a: number[], b: number[], c: number[], d: number[]) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  for (let j = 0; j < NV; j++) {
+    for (let i = 0; i < NU; i++) {
+      quad(at(i, j, 1), at(i + 1, j, 1), at(i + 1, j + 1, 1), at(i, j + 1, 1));
+      quad(at(i + 1, j, -1), at(i, j, -1), at(i, j + 1, -1), at(i + 1, j + 1, -1));
+    }
+    quad(at(0, j, -1), at(0, j, 1), at(0, j + 1, 1), at(0, j + 1, -1));
+    quad(at(NU, j, 1), at(NU, j, -1), at(NU, j + 1, -1), at(NU, j + 1, 1));
+  }
+  for (let i = 0; i < NU; i++) quad(at(i, NV, 1), at(i + 1, NV, 1), at(i + 1, NV, -1), at(i, NV, -1));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+// 양갈래 한쪽: 끝이 뾰족한 잎 모양 가닥 몇 개를 겹쳐 묶은 다발. [휘는 자리 x·y·z, 끝 x·y·z, 굵기]
+const TAIL = [
+  [0.085, 0.012, 0, 0.105, -0.215, 0.0, 0.05], [0.12, 0.02, 0.01, 0.16, -0.165, 0.015, 0.038],
+  [0.06, -0.01, -0.035, 0.075, -0.195, -0.045, 0.038], [0.07, 0, 0.045, 0.08, -0.2, 0.055, 0.04], [0.035, -0.04, 0.005, 0.04, -0.185, 0.005, 0.034],
+];
+function pigtail(side: number) {
+  const N = 10, M = 8, pos: number[] = [], nor: number[] = [], hair: number[] = [];
+  const p = new THREE.Vector3(), d = new THREE.Vector3(), a = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  TAIL.forEach(([cx, cy, cz, ex, ey, ez, R], k) => {
+    const put = (i: number, j: number) => {
+      const t = i / N, m = 1 - t, w = (j / M) * Math.PI * 2;
+      p.set(2 * t * m * cx + t * t * ex, 2 * t * m * cy + t * t * ey, 2 * t * m * cz + t * t * ez);
+      d.set(m * cx + t * (ex - cx), m * cy + t * (ey - cy), m * cz + t * (ez - cz)).normalize();
+      a.set(0, 0, 1).addScaledVector(d, -d.z).normalize();
+      c.crossVectors(d, a);
+      n.copy(a).multiplyScalar(Math.cos(w)).addScaledVector(c, Math.sin(w));
+      const r = i === N ? 0 : 0.012 * m + R * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.75)), 0.8);
+      p.addScaledVector(n, r);
+      pos.push(p.x * side, p.y, p.z);
+      nor.push(n.x * side, n.y, n.z);
+      hair.push(((j / M) * 2) % 1 || (j % M ? 0 : 0.001), 0.205 - t * 0.25, 20 + k, 1);
+    };
+    for (let i = 0; i < N; i++)
+      for (let j = 0; j < M; j++) {
+        const q = [[i, j], [i, j + 1], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i + 1, j]];
+        const from = pos.length / 3;
+        for (const [x, y] of side > 0 ? q : [q[0], q[2], q[1], q[3], q[5], q[4]]) put(x, y);
+        for (let v = from; v < from + 6; v++) if (j % (M / 2) === M / 2 - 1 && hair[v * 4] < 0.01) hair[v * 4] = 1; // 반 바퀴마다 한 결
+      }
+  });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
