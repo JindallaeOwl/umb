@@ -39,6 +39,8 @@ export const GROUPS = {
   obstacles: groups(0xffff, SOLID | G.PROP), // 걸어오는 적이 비켜 갈 것(질의용)
   spawn: groups(0xffff, SOLID | G.DUMMY | G.RAGDOLL | G.PROP | G.DEBRIS), // 적이 나타날 빈자리 찾기(질의용)
   wallsOnly: groups(0xffff, SOLID), // 벽·고정물만 찾는 질의용
+  camera: groups(G.PLAYER, SOLID), // 3인칭 카메라를 막는 것(플레이어가 지나가는 들판 가장자리 투명 벽은 빠진다)
+  lowBar: groups(G.PLAYER, SOLID | G.PROP), // 낮게 날 때 미리 보고 넘을 것
   occupy: groups(0xffff, G.PLAYER | G.DUMMY | G.RAGDOLL | G.PROP), // 자리가 비었는지 보는 질의용
   debris: groups(G.DEBRIS, SOLID | G.PROP | G.RAGDOLL | G.DEBRIS),
 };

@@ -17,6 +17,8 @@ import { Dummy, DUMMY_TYPES, type BodyHit } from './enemy/dummy';
 import { Brawl } from './enemy/brawl';
 import { Player } from './player/controller';
 import { Hands } from './player/hands';
+import { Avatar } from './player/avatar';
+import { ChaseCam } from './player/chaseCam';
 import { JuiceCan } from './player/juice';
 import { SlapSystem } from './player/slap';
 import { CameraFX } from './fx/shake';
@@ -54,6 +56,10 @@ export class Game {
   private loop: Loop;
   private player!: Player;
   private hands!: Hands;
+  private avatar!: Avatar; // 3인칭에서만 보이는 내 몸 + 제트팩
+  private chase!: ChaseCam;
+  private eyeAt = new THREE.Vector3();
+  private fightT = 9; // 마지막으로 때리거나 잡은 뒤 지난 시간
   private slap!: SlapSystem;
   private superPunch!: SuperPunch;
   private juice!: JuiceCan;
@@ -116,7 +122,7 @@ export class Game {
     this.player = new Player(this.phys);
     this.player.onDash = () => this.sfx.dash();
     // 화면은 건드리지 않는다: 시야를 확 넓혔다 되돌리고 흔들었더니 떠오르는 동안 끊겨 보였다
-    this.player.onJet = () => {
+    this.player.onLaunch = () => {
       this.sfx.dash();
       const p = this.player.position;
       if (p.y < 4) this.particles.smokeRing(_pt.set(p.x, 0.1, p.z), 12, 4);
@@ -128,6 +134,10 @@ export class Game {
       this.particles.burst('smoke', at, _n.set(0, 1, 0), 4 + Math.floor(s * 8), [1, 3 + s * 3], 1, [0.3, 0.55], [0.5, 1 + s]);
     };
     this.hands = new Hands(this.gfx.handScene);
+    this.avatar = new Avatar(scene);
+    this.chase = new ChaseCam(this.phys);
+    this.avatar.jet.onClack = (k, fold) => this.sfx.clack(k, fold);
+    this.avatar.jet.onMove = (fold) => this.sfx.servo(fold);
     this.decals = new Decals(scene);
     // 방 안에 선 벽의 발치(벽 모서리에 고인 피가 읽는다)
     const stands = this.walls.frames.filter((f) => f.back).map((f) => {
@@ -662,15 +672,12 @@ export class Game {
 
   // ── 렌더 ───────────────────────────────────
   private lean = 0;
-  private lastYaw = 0;
   private flyFeel(dt: number) {
     const J = tuning.jet, P = this.player, v = P.vel;
     const sp = P.flying ? v.length() : P.grounded ? 0 : Math.abs(v.y); // 떨어질 때도 바람
     const fast = clamp((sp - J.cruise * 1.3) / Math.max(1, J.boost - J.cruise * 1.3), 0, 1);
-    const turn = dt > 0 ? clamp((P.yaw - this.lastYaw) / dt, -4, 4) : 0;
-    this.lastYaw = P.yaw;
     const side = v.x * Math.cos(P.yaw) - v.z * Math.sin(P.yaw);
-    const want = P.flying ? J.lean * clamp(-side * 0.011 + turn * (0.02 + fast * 0.07), -0.4, 0.4) : 0;
+    const want = P.flying ? J.lean * clamp(-side * 0.011 * (1 - fast) + P.veer * (0.08 + fast * 0.32), -0.4, 0.4) : 0;
     this.lean = damp(this.lean, want, 5, dt);
     this.cam.speedFov = damp(this.cam.speedFov, fast * J.fov, 5, dt);
     this.gfx.post.rush(fast > 0.25 ? (fast - 0.25) * 1.33 * J.lines : 0, dt);
@@ -690,9 +697,18 @@ export class Game {
     const fall = this.cam.fall; // 쓰러짐: 눈높이가 바닥 가까이 내려가며 옆으로 눕는다
     camera.position.y -= Math.abs(fall) * 1.3;
     this.gfx.handScene.position.y = -Math.abs(fall) * 0.9; // 손은 화면 밖으로 떨어진다
+    this.eyeAt.copy(camera.position);
+    // 제트팩을 쓰는 동안은 3인칭. 때리거나 잡는 동안은 눈으로 들어갔다가 잠시 뒤 다시 나온다
+    this.fightT = this.slap.idle && !this.juice.busy ? this.fightT + f.realDt : 0;
+    const P = this.player, fight = this.fightT <= tuning.jet.camStay || P.down || fall !== 0;
+    this.chase.update(f.realDt, !fight && (P.jet || this.avatar.jet.open > 0.35), fight, camera.position, P.forward(_n), P.boost);
+    const away = clamp((this.chase.k - 0.35) / 0.3, 0, 1);
+    this.gfx.handScene.position.y -= away * 0.8;
+    this.gfx.handScene.visible = away < 1;
+    this.avatar.update(f.simDt, P, this.eyeAt, this.chase.clear);
     // 날 때: 옆으로 움직이거나 빠르게 틀면 화면이 그쪽으로 기울고, 빠를수록 시야가 넓어진다
     this.flyFeel(f.realDt);
-    camera.rotation.set(this.player.pitch * (1 - Math.abs(fall)) + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z + this.lean + fall * 1.35, 'YXZ');
+    camera.rotation.set(this.player.pitch * (1 - Math.abs(fall)) + this.cam.rot.x, this.player.yaw + this.cam.rot.y, this.cam.rot.z + this.lean * (1 - this.chase.k * 0.6) + fall * 1.35, 'YXZ');
     camera.updateMatrixWorld();
     // 태양은 날아가는 인형(카메라에서 가장 먼 것)을 눈으로 쫓고, 없으면 플레이어를 본다
     // 세게(18m/s 넘게, 날리는 속도 9~36) 날아가는 인형이 있으면 놀란다
@@ -734,7 +750,7 @@ export class Game {
     this.gfx.applyLook(tuning.look);
     this.gfx.applyMood(this.incursion.k, tuning.incursion.mood, camera.position.y);
     for (const d of this.dummies) {
-      d.viewer = camera.position;
+      d.viewer = this.eyeAt;
       d.render(f.alpha, f.simDt);
     }
     this.props.render(f.alpha, f.simDt);

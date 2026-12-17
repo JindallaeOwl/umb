@@ -28,7 +28,7 @@ export class Loop {
   start() {
     this.last = performance.now();
     const frame = (now: number) => {
-      const realDt = Math.min(0.1, (now - this.last) / 1000);
+      const realDt = Math.max(0, Math.min(0.1, (now - this.last) / 1000)); // 첫 프레임은 시작 시각보다 앞설 수 있다
       this.last = now;
       this.time += realDt;
       this.tick(realDt);

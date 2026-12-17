@@ -5,6 +5,7 @@ import { tuning } from '../debug/tuning';
 import { clamp } from '../core/pool';
 import { level } from '../world/level';
 import { hillTop } from '../world/field';
+import { JET_ARM } from './jetpack';
 import { SUN_DIR, DIST, R as SUN_R } from '../world/sun';
 
 const HALF_HEIGHT = 0.55;
@@ -30,9 +31,15 @@ export class Player {
   /** 제트팩을 멨나 / 지금 떠서 날고 있나(땅에 서 있으면 메고 있어도 걷는다) */
   jet = false;
   flying = false;
+  veer = 0; // 도는 중: 가려는 쪽과 실제로 나는 쪽의 벌어진 각도(왼쪽 +, 라디안)
+  swing = 0; // veer에 지금 돌고 있는 빠르기를 더한 값: 돌기 시작하면 바로 커지고, 시점을 멈추면 바로 준다(몸 기울기용)
   boost = 0; // 부스트가 올라간 정도(0~1)
   onJet?: (on: boolean) => void;
+  /** 다 펼쳐져 떠오르는 순간 */
+  onLaunch?: () => void;
+  private arm = 0; // 땅에서 켰을 때 떠오르기까지 남은 시간(펼쳐지는 동안은 걷는다)
   /** 날다가 세게 부딪힘: 잃은 속도(m/s)와 자리 */
+  private feeler = new RAPIER.Ball(0.28); // 낮게 날 때 앞을 더듬는 공
   onBump?: (lost: number, at: THREE.Vector3) => void;
   private liftT = 9;
   private dashHold = 0;
@@ -48,7 +55,7 @@ export class Player {
   private prevP = new THREE.Vector3();
   private currP = new THREE.Vector3();
 
-  constructor(phys: Physics) {
+  constructor(private phys: Physics) {
     const w = phys.world;
     this.body = w.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(START.x, START.y, START.z));
     this.collider = w.createCollider(RAPIER.ColliderDesc.capsule(HALF_HEIGHT, RADIUS).setCollisionGroups(GROUPS.player), this.body);
@@ -122,7 +129,8 @@ export class Player {
     this.dashAge += dt;
     this.shoveT -= dt;
     if (input.consumePressed('jet') && !this.down) this.setJet(!this.jet);
-    if (this.jet) {
+    if (this.arm > 0 && (this.arm -= dt) <= 0) this.launch();
+    if (this.jet && this.arm <= 0) {
       this.fly(dt, input, a);
       if (this.flying) return;
     }
@@ -185,20 +193,68 @@ export class Player {
     this.currP.set(next.x, next.y, next.z);
   }
 
+  // 바라는 속도로 다가간다. 빠를 땐 속력을 지킨 채 방향만 돌려 호를 그린다(그냥 섞으면 안쪽으로 질러 가며 느려져 꺾이는 것처럼 보임)
+  private curve(to: THREE.Vector3, k: number) {
+    const v = this.vel, a = v.length(), b = to.length();
+    this.veer = 0;
+    if (a > 0.5 && b > 0.5) {
+      const ang = v.angleTo(to), fa = Math.hypot(v.x, v.z), fb = Math.hypot(to.x, to.z), soft = 1 - THREE.MathUtils.smoothstep(ang, 1.7, 2.5); // 거의 뒤로 돌 땐 멈췄다 간다
+      if (fa > 0.2 * a && fb > 0.2 * b) this.veer = Math.atan2(v.z * to.x - v.x * to.z, v.x * to.x + v.z * to.z) * soft;
+      const arc = soft * THREE.MathUtils.smoothstep(a, 3, 9);
+      if (ang > 0.001 && arc > 0) {
+        _s.copy(v).multiplyScalar(Math.sin((1 - k) * ang) / a).addScaledVector(to, Math.sin(k * ang) / b).setLength(a + (b - a) * k);
+        v.lerp(to, k).lerp(_s, arc);
+        return;
+      }
+    }
+    v.lerp(to, k);
+  }
+
+  // 낮게 날 때 앞을 미리 보고, 언덕과 낮은 것(담장·벽 밑동·상자)은 살짝 떠올라 넘는다. 아래로 꽂을 때는 돕지 않는다
+  private skim(dt: number) {
+    const v = this.vel, sp = Math.hypot(v.x, v.z);
+    if (sp < 3 || this.pitch < -0.6) return;
+    const p = this.currP, foot = p.y - HALF_HEIGHT - RADIUS;
+    let need = 0;
+    for (const s of [0.12, 0.24, 0.36]) need = Math.max(need, (hillTop(p.x + v.x * s, p.z + v.z * s) + 0.3 - foot) / s);
+    if (foot < 3) {
+      const len = sp * 0.4 + 0.6;
+      _s.set(v.x / sp, 0, v.z / sp);
+      const ahead = (up: number) => this.phys.world.castShape({ x: p.x, y: foot + up, z: p.z }, NO_ROT, _s, this.feeler, 0, len, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, GROUPS.lowBar)?.time_of_impact ?? Infinity;
+      const hit = Math.min(ahead(0.3), ahead(0.9));
+      if (hit < Infinity)
+        for (const rise of [0.5, 0.95, 1.4, 1.85]) {
+          // 이만큼 뜨면 몸 전체가 지나가나
+          if (Math.min(ahead(rise + 0.3), ahead(rise + 0.9), ahead(rise + 1.5)) < Infinity) continue;
+          need = Math.max(need, (rise + 0.1) / Math.max(0.08, (hit - 0.2) / sp));
+          break;
+        }
+    }
+    need = Math.min(need, 16);
+    if (need > 0.5 && v.y < need) v.y += (need - v.y) * (1 - Math.exp(-22 * dt));
+  }
+
   // ── 제트팩 ─────────────────────────────────
   private setJet(on: boolean) {
     this.jet = on;
     this.boost = 0;
-    if (on) {
-      this.over = true;
-      this.liftT = 0; // 떠오르기(fly에서 부드럽게 밀어 올린다. 떨어지던 중이면 붙잡아 준다)
-      this.grounded = false;
-      this.flying = true;
-    } else this.stopFly();
+    this.arm = 0;
+    if (!on) this.stopFly();
+    else if (this.grounded) this.arm = JET_ARM;
+    else this.launch(); // 공중에서는 바로 붙잡아 주고 펼치기는 빠르게
     this.onJet?.(on);
   }
 
+  private launch() {
+    this.over = true;
+    this.liftT = 0; // 떠오르기(fly에서 부드럽게 밀어 올린다. 떨어지던 중이면 붙잡아 준다)
+    this.grounded = false;
+    this.flying = true;
+    this.onLaunch?.();
+  }
+
   private stopFly() {
+    this.veer = this.swing = 0;
     this.flying = false;
     this.cc.enableSnapToGround(0.3);
   }
@@ -258,13 +314,24 @@ export class Player {
       _g.y += J.lift * s * 1.6;
     }
     if (t.y > J.ceiling) _g.y = Math.min(_g.y, (J.ceiling - t.y) * 1.5);
-    this.vel.lerp(_g, 1 - Math.exp(-grip * dt));
+    const was = this.veer, k = 1 - Math.exp(-grip * dt);
+    this.curve(_g, k);
+    this.swing += (clamp(this.veer + ((this.veer - was) / k) * 0.95, -1.2, 1.2) - this.swing) * (1 - Math.exp(-14 * dt));
+    this.skim(dt);
 
     const desired = { x: this.vel.x * dt + this.pushBack.x, y: this.vel.y * dt, z: this.vel.z * dt + this.pushBack.z };
     this.pushBack.set(0, 0, 0);
+    // 바닥은 충돌로 풀지 않고 높이로만 받친다: 빠르게 스치면 바닥이 앞을 막는 것처럼 계산돼 허공에서 턱 걸렸음
+    const foot = t.y - HALF_HEIGHT - RADIUS, low = Math.max(0, hillTop(t.x + desired.x, t.z + desired.z)) + 0.05 + 0.25 * b - foot;
+    const land = desired.y <= low;
+    if (land) {
+      desired.y = Math.min(low, Math.max(desired.y, 0) + dt * 6); // 떠오를 땐 스르륵
+      if (this.vel.y < -12) this.onBump?.(-this.vel.y, _g.set(t.x, t.y - HALF_HEIGHT - RADIUS, t.z)); // 내리꽂으면 쿵
+      if (this.vel.y < 0) this.vel.y = 0;
+    }
     this.cc.computeColliderMovement(this.collider, desired, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, GROUPS.playerJet);
     const m = this.cc.computedMovement();
-    this.grounded = this.cc.computedGrounded();
+    this.grounded = land || this.cc.computedGrounded();
     // 부딪혀 못 간 만큼 속도를 잃고 살짝 튕긴다
     _f.set(m.x - desired.x, m.y - desired.y, m.z - desired.z).divideScalar(dt);
     const lost = _f.length();
@@ -302,8 +369,11 @@ export class Player {
     this.dashLeft = this.shoveT = this.boost = 0;
     this.jet = this.over = false;
     this.liftT = 9;
+    this.arm = 0;
     this.stopFly();
   }
 }
 
+const _s = new THREE.Vector3();
+const NO_ROT = { x: 0, y: 0, z: 0, w: 1 };
 const _f = new THREE.Vector3(), _g = new THREE.Vector3();

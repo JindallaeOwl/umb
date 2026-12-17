@@ -2,6 +2,7 @@ import GUI from 'lil-gui';
 import { PASTEL, setPalette } from '../render/palette';
 import { tuning } from './tuning';
 import { switchLevel, setZoneKind, zoneKind, ZONE_KINDS } from '../world/level';
+import { JET_COLORS } from '../player/jetpack';
 
 export interface Stats {
   fps: number;
@@ -42,6 +43,7 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
 
   const je = gui.addFolder('jet (F)');
   const J = tuning.jet;
+  je.add(J, 'bank', 0, 2, 0.05);
   je.add(J, 'cruise', 2, 20, 0.5);
   je.add(J, 'boost', 10, 120, 1);
   je.add(J, 'boostTime', 0.2, 5, 0.1);
@@ -55,6 +57,14 @@ export function createPanel(stats: Stats, onReset: () => void, onJuice: () => vo
   je.add(J, 'fov', 0, 40, 1);
   je.add(J, 'lines', 0, 1, 0.05);
   je.add(J, 'wind', 0, 2, 0.05);
+  je.add(J, 'camDist', 2, 10, 0.1);
+  je.add(J, 'camUp', 0, 2, 0.05);
+  je.add(J, 'camOut', 0.1, 2, 0.05);
+  je.add(J, 'camIn', 0.1, 2, 0.05);
+  je.add(J, 'camHit', 0.05, 1, 0.01);
+  je.add(J, 'camStay', 0, 4, 0.1);
+  je.add(J, 'color', Object.keys(JET_COLORS));
+  je.add(J, 'sound', 0, 2, 0.05);
   je.close();
 
   const lk = gui.addFolder('look');

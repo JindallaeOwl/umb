@@ -465,6 +465,30 @@ export class Sfx {
     this.thump(ctx, t + 0.028, 190, 90, 0.15 + n * 0.08, 0.06);
   }
 
+  // 제트팩 부품이 척 붙는 소리: 작은 것은 '탁', 큰 것은 '철컥'(낮은 쇠 몸통). 접을 때는 조금 낮게
+  clack(k: number, fold = false) {
+    const ctx = this.ready();
+    const g = tuning.jet.sound;
+    if (!ctx || g < 0.01) return;
+    const t = ctx.currentTime, pitch = (fold ? 0.62 : 0.72) * (1.25 - k * 0.5);
+    this.ratchet(t, 0.2, g * (0.35 + k * 0.5), this.master, pitch);
+    if (k < 0.5) return;
+    this.ratchet(t + 0.016, 0, g * k * 0.6, this.master, pitch * 0.6);
+    this.thump(ctx, t, 170 - k * 50, 70, g * k * 0.4, 0.07);
+  }
+
+  // 팔이 뻗는 동안 깔리는 낮은 '슈욱'(공기 밀대). 접을 때는 거꾸로 내려간다
+  servo(fold = false) {
+    const ctx = this.ready();
+    const g = tuning.jet.sound;
+    if (!ctx || g < 0.01) return;
+    const t = ctx.currentTime, d = fold ? 0.4 : 0.7;
+    const f = this.filter(ctx, 'bandpass', fold ? 900 : 350, 1.6);
+    f.frequency.setValueAtTime(fold ? 900 : 350, t);
+    f.frequency.exponentialRampToValueAtTime(fold ? 300 : 1100, t + d * 0.9);
+    this.chain(this.noiseSrc(ctx, t, d + 0.1), f, this.env(ctx, g * 0.16, d * 0.25, d * 0.75, t), this.master);
+  }
+
   chargeStop() {
     const ch = this.charge;
     if (!ch || !this.ctx) return;
