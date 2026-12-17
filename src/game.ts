@@ -307,13 +307,14 @@ export class Game {
       onDrunk: () => this.superPunch.drink(),
     });
 
-    const panel = createPanel(this.stats, () => this.reset(), () => this.superPunch.drink(), () => this.toggleFight());
+    // 조정 창은 개발 모드에서만. 배포판에는 만들지도, 코드가 들어가지도 않는다
+    const panel = import.meta.env.DEV ? createPanel(this.stats, () => this.reset(), () => this.superPunch.drink(), () => this.toggleFight()) : null;
     this.input.onLock.push(() => {
       this.sfx.resume();
       if (this.pause === 'open') document.exitPointerLock(); // 닫다가 다시 연 사이에 늦게 잠긴 것
     });
     this.input.onKey.push((code) => {
-      if (code === 'Backquote') this.input.quiet = panel.toggle() && this.input.locked;
+      if (panel && code === 'Backquote') this.input.quiet = panel.toggle() && this.input.locked;
       if (code === 'Escape' && !this.input.locked) this.openMenu(); // 잠겨 있을 땐 브라우저가 Esc를 가로채 잠금을 푼다 → onUnlock
       if (import.meta.env.DEV && code === 'KeyJ') this.superPunch.drink(); // 쥬스(테스트용: 캔 없이 바로)
       if (code === 'KeyG') this.toggleFight(); // 연습장 ↔ 고블린 싸움
